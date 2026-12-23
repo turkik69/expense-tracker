@@ -1,8 +1,8 @@
 "use strict";
-const SB_URL="https://zsauxbixkcmsuugeekzu.supabase.co";
-const SB_KEY="sb_publishable_8PpJeyy9NXFN1235dLHYgQ_yjfbJADG";
+const SB_URL="https://vpsoxbvafsmbphuszxnt.supabase.co";
+const SB_KEY="sb_publishable_MPCLUT72GUEjpXeV91x0Ow_rPvBAIwT";
 const WORKER="https://masroufi-bank.turki-k69.workers.dev";
-const VERSION="20261223-6";
+const VERSION="20261223-7";
 const $=s=>document.querySelector(s);
 const esc=s=>String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 const fmt=n=>Number(n||0).toLocaleString("ar-OM",{minimumFractionDigits:3,maximumFractionDigits:3});
