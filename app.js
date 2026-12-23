@@ -2,7 +2,7 @@
 const SB_URL="https://zsauxbixkcmsuugeekzu.supabase.co";
 const SB_KEY="sb_publishable_8PpJeyy9NXFN1235dLHYgQ_yjfbJADG";
 const WORKER="https://masroufi-bank.turki-k69.workers.dev";
-const VERSION="20261223-5";
+const VERSION="20261223-6";
 const $=s=>document.querySelector(s);
 const esc=s=>String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 const fmt=n=>Number(n||0).toLocaleString("ar-OM",{minimumFractionDigits:3,maximumFractionDigits:3});
@@ -93,10 +93,13 @@ const isEmail=v=>/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(String(v||"").trim());
 const authRedirect=()=>location.origin+location.pathname;
 function rememberUsername(u,email){if(!u||!isEmail(email)||/@masroofy\.local$/i.test(email))return;try{const m=JSON.parse(localStorage.getItem("masroufi_user_emails")||"{}");m[u.trim().toLowerCase()]=email.trim().toLowerCase();localStorage.setItem("masroufi_user_emails",JSON.stringify(m))}catch(e){}}
 function emailForLogin(id){const v=id.trim();if(isEmail(v))return v.toLowerCase();try{const m=JSON.parse(localStorage.getItem("masroufi_user_emails")||"{}");if(m[v.toLowerCase()])return m[v.toLowerCase()]}catch(e){}return usernameToEmail(v)}
+const NET_ERR="تعذر الاتصال بخادم مصروفي الآن. تأكد من اتصالك بالإنترنت ثم حاول مرة أخرى.";
 async function sb(path,opts={}){
   const h={apikey:SB_KEY,"Content-Type":"application/json",...(opts.headers||{})};
   if(session?.access_token)h.Authorization="Bearer "+session.access_token;
-  const r=await fetch(SB_URL+path,{...opts,headers:h});
+  let r;
+  try{r=await fetch(SB_URL+path,{...opts,headers:h})}
+  catch(e){const err=new Error(NET_ERR);err.code="network";throw err}
   const txt=await r.text();let data=null;try{data=txt?JSON.parse(txt):null}catch(e){}
   if(!r.ok){const e=new Error(data?.msg||data?.message||data?.error_description||("خطأ "+r.status));e.code=data?.error_code||data?.code||"";throw e}
   return data;
@@ -493,7 +496,7 @@ function renderAuth(){
       }
     }catch(e){
       const m=e.message||"";
-      msg.innerHTML=`<div class="err">${mode==="login"?"اسم المستخدم أو البريد أو كلمة المرور غير صحيحة":/already registered|already exists/i.test(m)?"هذا البريد مسجل في مصروفي من قبل، سجّل دخولك به":/password/i.test(m)?"كلمة المرور ضعيفة، اجعلها ٦ أحرف على الأقل":/invalid.*email|email.*invalid/i.test(m)?"البريد الإلكتروني غير صحيح":/rate|too many/i.test(m)?"محاولات كثيرة، انتظر قليلًا ثم حاول مرة أخرى":esc(m)}</div>`;
+      msg.innerHTML=`<div class="err">${e.code==="network"?NET_ERR:mode==="login"?"اسم المستخدم أو البريد أو كلمة المرور غير صحيحة":/already registered|already exists/i.test(m)?"هذا البريد مسجل في مصروفي من قبل، سجّل دخولك به":/password/i.test(m)?"كلمة المرور ضعيفة، اجعلها ٦ أحرف على الأقل":/invalid.*email|email.*invalid/i.test(m)?"البريد الإلكتروني غير صحيح":/rate|too many/i.test(m)?"محاولات كثيرة، انتظر قليلًا ثم حاول مرة أخرى":"تعذر إتمام العملية الآن، حاول مرة أخرى بعد قليل."}</div>`;
     }
     $("#authBtn").disabled=false;
   };
@@ -646,7 +649,7 @@ document.addEventListener("click",async e=>{
       screen="stats";render();toast("أُرشفت الفترة وبدأت فترة جديدة");
     }
     else if(act==="logout"){session=null;localStorage.removeItem("masroufi_session");localStorage.removeItem("sb-zsauxbixkcmsuugeekzu-auth-token");screen="home";render()}
-  }catch(err){toast("تعذر إتمام العملية: "+err.message)}
+  }catch(err){toast(err.code==="network"?NET_ERR:"تعذر إتمام العملية الآن، حاول مرة أخرى بعد قليل.")}
 });
 /* زر الإعدادات في الشريط العلوي عبر الضغط على العلامة */
 document.addEventListener("click",e=>{if(e.target.closest(".brand")&&session){screen="settings";render();window.scrollTo(0,0)}});
