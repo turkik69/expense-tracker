@@ -2,7 +2,7 @@
 const SB_URL="https://zsauxbixkcmsuugeekzu.supabase.co";
 const SB_KEY="sb_publishable_8PpJeyy9NXFN1235dLHYgQ_yjfbJADG";
 const WORKER="https://masroufi-bank.turki-k69.workers.dev";
-const VERSION="20261223-3";
+const VERSION="20261223-4";
 const $=s=>document.querySelector(s);
 const esc=s=>String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 const fmt=n=>Number(n||0).toLocaleString("ar-OM",{minimumFractionDigits:3,maximumFractionDigits:3});
@@ -102,6 +102,74 @@ async function refreshSession(){
   try{const d=await sb("/auth/v1/token?grant_type=refresh_token",{method:"POST",body:JSON.stringify({refresh_token:session.refresh_token})});
   session=d;localStorage.setItem("masroufi_session",JSON.stringify(d));return true}catch(e){return false}
 }
+/* ---------- استعادة كلمة المرور من رابط البريد ---------- */
+let recoveryMode=false,recoveryError="";
+function recoveryParams(){
+  const p=new URLSearchParams(location.search);
+  const h=new URLSearchParams(location.hash.replace(/^#/,""));
+  for(const[k,v]of h)if(!p.has(k))p.set(k,v);
+  return p;
+}
+async function enterRecovery(){
+  const p=recoveryParams();
+  const err=p.get("error"),code=p.get("error_code")||"";
+  const type=p.get("type"),at=p.get("access_token"),th=p.get("token_hash");
+  if(!err&&type!=="recovery")return false;
+  history.replaceState(null,"",location.pathname);
+  if(err){
+    recoveryError=(code==="otp_expired"||/expired/i.test(p.get("error_description")||""))
+      ?"رابط الاستعادة منتهي الصلاحية. اطلب رابطًا جديدًا ثم افتحه مباشرة."
+      :"رابط الاستعادة غير صالح أو سبق استخدامه. اطلب رابطًا جديدًا وحاول مرة أخرى.";
+    return true;
+  }
+  try{
+    let s=null;
+    if(at){
+      s={access_token:at,refresh_token:p.get("refresh_token")||"",expires_at:Math.floor(Date.now()/1000)+Number(p.get("expires_in")||3600)};
+    }else if(th){
+      s=await sb("/auth/v1/verify",{method:"POST",body:JSON.stringify({type:"recovery",token_hash:th})});
+    }else{
+      recoveryError="رابط الاستعادة ناقص أو غير صالح. اطلب رابطًا جديدًا وحاول مرة أخرى.";
+      return true;
+    }
+    const prev=session;session=s;
+    try{s.user=await sb("/auth/v1/user")}catch(e){session=prev;throw e}
+    session=s;recoveryMode=true;
+  }catch(e){
+    recoveryError="رابط الاستعادة منتهي الصلاحية أو غير صالح. اطلب رابطًا جديدًا ثم افتحه مباشرة.";
+  }
+  return true;
+}
+function renderRecovery(){
+  $("#bottomNav").hidden=true;
+  const name=session?.user?.user_metadata?.username||"";
+  $("#app").innerHTML=`<div class="auth"><div class="auth-hero"><div class="brand-mark">م</div><h1>مصروفي</h1><p>استعادة كلمة المرور</p></div>
+  <div class="card">
+  <p style="line-height:1.9;font-weight:600;color:var(--muted)">${name?`أهلًا <b>${esc(name)}</b>، `:""}ضع كلمة مرور جديدة من اختيارك، وبعد حفظها تدخل حسابك مباشرة وبياناتك كما هي.</p>
+  <label>كلمة المرور الجديدة</label><input id="recPass" type="password" autocomplete="new-password" placeholder="٦ أحرف على الأقل">
+  <label>تأكيد كلمة المرور</label><input id="recPass2" type="password" autocomplete="new-password" placeholder="••••••••">
+  <div id="recMsg"></div>
+  <button class="primary" id="recBtn">حفظ كلمة المرور والدخول</button>
+  <button class="link" id="recCancel" style="display:block;margin:14px auto 0">إلغاء والعودة لتسجيل الدخول</button></div>
+  <p class="support">احفظ كلمتك الجديدة في تطبيق «كلمات المرور» بآيفونك</p></div>`;
+  $("#recCancel").onclick=()=>{recoveryMode=false;session=null;render()};
+  $("#recBtn").onclick=async()=>{
+    const a=$("#recPass").value,b=$("#recPass2").value,msg=$("#recMsg");
+    if(a.length<6){msg.innerHTML=`<div class="err">كلمة المرور ٦ أحرف على الأقل</div>`;return}
+    if(a!==b){msg.innerHTML=`<div class="err">كلمتا المرور غير متطابقتين</div>`;return}
+    $("#recBtn").disabled=true;
+    try{
+      await sb("/auth/v1/user",{method:"PUT",body:JSON.stringify({password:a})});
+      recoveryMode=false;
+      localStorage.setItem("masroufi_session",JSON.stringify(session));
+      await loadAll();screen="home";render();checkInbox(false);
+      toast("تم حفظ كلمة المرور، أهلًا بك في مصروفي");
+    }catch(e){
+      msg.innerHTML=`<div class="err">تعذر حفظ كلمة المرور، فقد يكون رابط الاستعادة انتهى. اطلب رابطًا جديدًا وحاول مرة أخرى.</div>`;
+      $("#recBtn").disabled=false;
+    }
+  };
+}
 async function loadAll(){
   userId=session.user.id;username=session.user.user_metadata?.username||"";
   const [c,p,st,ar,t]=await Promise.all([
@@ -177,6 +245,7 @@ function txRow(t){
 }
 function render(){
   const nav=$("#bottomNav");
+  if(recoveryMode){nav.hidden=true;renderRecovery();return}
   if(!session){nav.hidden=true;renderAuth();return}
   nav.hidden=false;
   const items=[["home","الرئيسية","home"],["txs","العمليات","list"],["add","","plus"],["stats","الإحصائيات","chart"],["budget","الميزانيات","wallet"]];
@@ -317,7 +386,7 @@ function renderAuth(){
   <div class="card"><div class="seg"><button id="tabLogin" class="on-inc">تسجيل الدخول</button><button id="tabSignup">حساب جديد</button></div>
   <label>اسم المستخدم</label><input id="authUser" autocomplete="username" placeholder="اسمك">
   <label>كلمة المرور</label><input id="authPass" type="password" autocomplete="current-password" placeholder="••••••••">
-  <div id="authMsg"></div>
+  <div id="authMsg">${recoveryError?`<div class="err">${esc(recoveryError)}</div>`:""}</div>
   <button class="primary" id="authBtn">دخول</button>
   <button class="link" id="forgotBtn" style="display:block;margin:14px auto 0">نسيت اسم المستخدم أو كلمة المرور؟</button>
   <div id="forgotBox" hidden><div class="info" style="line-height:1.9;text-align:start">اسم المستخدم هو <b>الاسم الذي اخترته عند إنشاء الحساب</b>، وليس بريدك الإلكتروني، وحروف الإنجليزية الكبيرة والصغيرة لا تفرق. حسابك غير مربوط ببريد حقيقي، فلا توجد رسالة استعادة بالبريد.<br>١) إن كنت سجّلت دخولك سابقًا على هذا الآيفون ولم تخرج، أغلق التطبيق وافتحه من رابطه الأصلي فقد تدخل تلقائيًا بجلستك المحفوظة، ثم غيّر كلمة المرور من الإعدادات.<br>٢) ابحث في تطبيق «كلمات المرور» بآيفونك عن turkik69.github.io فقد تكون محفوظة.<br>٣) إن تعذّر كل ذلك، تواصل مع الدعم: support@byyassmin.com</div></div></div>
@@ -501,6 +570,13 @@ document.addEventListener("click",e=>{if(e.target.closest(".brand")&&session){sc
 /* ---------- الإقلاع والتحديث ---------- */
 async function boot(){
   try{session=JSON.parse(localStorage.getItem("masroufi_session")||"null")}catch(e){session=null}
+  if(await enterRecovery()){
+    if(recoveryError)session=null;
+    render();
+    setTimeout(()=>$("#splash").classList.add("hide"),450);
+    if("serviceWorker"in navigator)navigator.serviceWorker.register("sw.js?v="+VERSION).catch(()=>{});
+    return;
+  }
   if(!session){try{const legacy=JSON.parse(localStorage.getItem("sb-zsauxbixkcmsuugeekzu-auth-token")||"null");const cand=legacy?.currentSession||legacy;if(cand?.refresh_token&&cand?.user){session=cand;localStorage.setItem("masroufi_session",JSON.stringify(cand))}}catch(e){}}
   if(session){
     if(session.expires_at&&session.expires_at*1000<Date.now()+60000)await refreshSession();
