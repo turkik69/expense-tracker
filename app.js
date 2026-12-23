@@ -2,7 +2,7 @@
 const SB_URL="https://zsauxbixkcmsuugeekzu.supabase.co";
 const SB_KEY="sb_publishable_8PpJeyy9NXFN1235dLHYgQ_yjfbJADG";
 const WORKER="https://masroufi-bank.turki-k69.workers.dev";
-const VERSION="20261223-2";
+const VERSION="20261223-3";
 const $=s=>document.querySelector(s);
 const esc=s=>String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 const fmt=n=>Number(n||0).toLocaleString("ar-OM",{minimumFractionDigits:3,maximumFractionDigits:3});
@@ -300,6 +300,11 @@ function renderSettings(){
   <div class="copy-row"><input id="bankUrl" readonly value="${esc(url)}"><button data-act="copyBank">نسخ</button></div>
   <button class="ghost" data-act="checkInbox">فحص الرسائل الواصلة الآن</button>
   <button class="ghost" data-act="paste">لصق رسالة بنك يدويًا</button></div>
+  <div class="card"><div class="section-head" style="margin-top:0"><h2>حسابك وكلمة المرور</h2></div>
+  <p style="line-height:1.9;font-weight:600;color:var(--muted)">اسم مستخدمك: <b>${esc(username||"—")}</b> — وهو اسم اخترته عند إنشاء الحساب، وليس بريدًا إلكترونيًا. غيّر كلمة مرورك هنا وأنت مسجّل، واحفظها في تطبيق «كلمات المرور» بآيفونك.</p>
+  <label>كلمة المرور الجديدة</label><input id="newPass" type="password" autocomplete="new-password" placeholder="٦ أحرف على الأقل">
+  <label>تأكيد كلمة المرور</label><input id="newPass2" type="password" autocomplete="new-password" placeholder="••••••••">
+  <button class="ghost" data-act="changePass">تغيير كلمة المرور</button></div>
   <div class="card"><div class="row-between"><span>عدد العمليات</span><b>${txs.length}</b></div>
   <div class="row-between"><span>بانتظار المراجعة</span><b>${pending.length}</b></div>
   <button class="ghost" data-act="export">${"تصدير بياناتي (JSON)"}</button>
@@ -313,11 +318,14 @@ function renderAuth(){
   <label>اسم المستخدم</label><input id="authUser" autocomplete="username" placeholder="اسمك">
   <label>كلمة المرور</label><input id="authPass" type="password" autocomplete="current-password" placeholder="••••••••">
   <div id="authMsg"></div>
-  <button class="primary" id="authBtn">دخول</button></div>
+  <button class="primary" id="authBtn">دخول</button>
+  <button class="link" id="forgotBtn" style="display:block;margin:14px auto 0">نسيت اسم المستخدم أو كلمة المرور؟</button>
+  <div id="forgotBox" hidden><div class="info" style="line-height:1.9;text-align:start">اسم المستخدم هو <b>الاسم الذي اخترته عند إنشاء الحساب</b>، وليس بريدك الإلكتروني، وحروف الإنجليزية الكبيرة والصغيرة لا تفرق. حسابك غير مربوط ببريد حقيقي، فلا توجد رسالة استعادة بالبريد.<br>١) إن كنت سجّلت دخولك سابقًا على هذا الآيفون ولم تخرج، أغلق التطبيق وافتحه من رابطه الأصلي فقد تدخل تلقائيًا بجلستك المحفوظة، ثم غيّر كلمة المرور من الإعدادات.<br>٢) ابحث في تطبيق «كلمات المرور» بآيفونك عن turkik69.github.io فقد تكون محفوظة.<br>٣) إن تعذّر كل ذلك، تواصل مع الدعم: support@byyassmin.com</div></div></div>
   <p class="support">بياناتك محفوظة في حسابك، ولا يراها غيرك</p></div>`;
   let mode="login";
   const setMode=m=>{mode=m;$("#tabLogin").className=m==="login"?"on-inc":"";$("#tabSignup").className=m==="signup"?"on-inc":"";$("#authBtn").textContent=m==="login"?"دخول":"إنشاء الحساب"};
   $("#tabLogin").onclick=()=>setMode("login");$("#tabSignup").onclick=()=>setMode("signup");
+  $("#forgotBtn").onclick=()=>{const b=$("#forgotBox");b.hidden=!b.hidden};
   $("#authBtn").onclick=async()=>{
     const u=$("#authUser").value.trim(),p=$("#authPass").value,msg=$("#authMsg");
     if(!u||!p){msg.innerHTML=`<div class="err">اكتب اسم المستخدم وكلمة المرور</div>`;return}
@@ -460,6 +468,13 @@ document.addEventListener("click",async e=>{
       const data=await sb("/rest/v1/categories",{method:"POST",headers:{Prefer:"return=representation"},body:JSON.stringify({name,limit_amount:0,sort_order:cats.length,user_id:userId})});
       cats.push(data[0]);render();toast("أُضيف التصنيف");
     }
+    else if(act==="changePass"){
+      const a=$("#newPass").value,b=$("#newPass2").value;
+      if(a.length<6){toast("كلمة المرور ٦ أحرف على الأقل");return}
+      if(a!==b){toast("كلمتا المرور غير متطابقتين");return}
+      await sb("/auth/v1/user",{method:"PUT",body:JSON.stringify({password:a})});
+      $("#newPass").value="";$("#newPass2").value="";toast("تم تغيير كلمة المرور، احفظها في آيفونك");
+    }
     else if(act==="copyBank"){await navigator.clipboard.writeText($("#bankUrl").value);toast("نُسخ رابطك السري")}
     else if(act==="checkInbox")checkInbox(true);
     else if(act==="export"){
@@ -477,7 +492,7 @@ document.addEventListener("click",async e=>{
       await sb("/rest/v1/app_settings?on_conflict=user_id",{method:"POST",headers:{Prefer:"resolution=merge-duplicates"},body:JSON.stringify({user_id:userId,monthly_budget:monthlyBudget,period_start:periodStart})});
       screen="stats";render();toast("أُرشفت الفترة وبدأت فترة جديدة");
     }
-    else if(act==="logout"){session=null;localStorage.removeItem("masroufi_session");screen="home";render()}
+    else if(act==="logout"){session=null;localStorage.removeItem("masroufi_session");localStorage.removeItem("sb-zsauxbixkcmsuugeekzu-auth-token");screen="home";render()}
   }catch(err){toast("تعذر إتمام العملية: "+err.message)}
 });
 /* زر الإعدادات في الشريط العلوي عبر الضغط على العلامة */
@@ -486,6 +501,7 @@ document.addEventListener("click",e=>{if(e.target.closest(".brand")&&session){sc
 /* ---------- الإقلاع والتحديث ---------- */
 async function boot(){
   try{session=JSON.parse(localStorage.getItem("masroufi_session")||"null")}catch(e){session=null}
+  if(!session){try{const legacy=JSON.parse(localStorage.getItem("sb-zsauxbixkcmsuugeekzu-auth-token")||"null");const cand=legacy?.currentSession||legacy;if(cand?.refresh_token&&cand?.user){session=cand;localStorage.setItem("masroufi_session",JSON.stringify(cand))}}catch(e){}}
   if(session){
     if(session.expires_at&&session.expires_at*1000<Date.now()+60000)await refreshSession();
     try{await loadAll()}catch(e){if(await refreshSession()){try{await loadAll()}catch(e2){session=null}}else session=null}
