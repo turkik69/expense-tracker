@@ -2,7 +2,7 @@
 const SB_URL="https://zsauxbixkcmsuugeekzu.supabase.co";
 const SB_KEY="sb_publishable_8PpJeyy9NXFN1235dLHYgQ_yjfbJADG";
 const WORKER="https://masroufi-bank.turki-k69.workers.dev";
-const VERSION="20261223-4";
+const VERSION="20261223-5";
 const $=s=>document.querySelector(s);
 const esc=s=>String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 const fmt=n=>Number(n||0).toLocaleString("ar-OM",{minimumFractionDigits:3,maximumFractionDigits:3});
@@ -89,12 +89,16 @@ let seenHashes=JSON.parse(localStorage.getItem("masroufi_seen")||"[]");
 const savePending=()=>{localStorage.setItem("masroufi_pending",JSON.stringify(pending));localStorage.setItem("masroufi_seen",JSON.stringify(seenHashes.slice(-400)))};
 
 function usernameToEmail(u){const c=u.trim().toLowerCase();const a=c.replace(/[^a-z0-9]/g,"").slice(0,20);let h=0;for(let i=0;i<c.length;i++)h=((h<<5)-h+c.charCodeAt(i))|0;return `${a||"user"}_${Math.abs(h).toString(36)}@masroofy.local`}
+const isEmail=v=>/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(String(v||"").trim());
+const authRedirect=()=>location.origin+location.pathname;
+function rememberUsername(u,email){if(!u||!isEmail(email)||/@masroofy\.local$/i.test(email))return;try{const m=JSON.parse(localStorage.getItem("masroufi_user_emails")||"{}");m[u.trim().toLowerCase()]=email.trim().toLowerCase();localStorage.setItem("masroufi_user_emails",JSON.stringify(m))}catch(e){}}
+function emailForLogin(id){const v=id.trim();if(isEmail(v))return v.toLowerCase();try{const m=JSON.parse(localStorage.getItem("masroufi_user_emails")||"{}");if(m[v.toLowerCase()])return m[v.toLowerCase()]}catch(e){}return usernameToEmail(v)}
 async function sb(path,opts={}){
   const h={apikey:SB_KEY,"Content-Type":"application/json",...(opts.headers||{})};
   if(session?.access_token)h.Authorization="Bearer "+session.access_token;
   const r=await fetch(SB_URL+path,{...opts,headers:h});
   const txt=await r.text();let data=null;try{data=txt?JSON.parse(txt):null}catch(e){}
-  if(!r.ok)throw new Error(data?.msg||data?.message||data?.error_description||("خطأ "+r.status));
+  if(!r.ok){const e=new Error(data?.msg||data?.message||data?.error_description||("خطأ "+r.status));e.code=data?.error_code||data?.code||"";throw e}
   return data;
 }
 async function refreshSession(){
@@ -170,8 +174,29 @@ function renderRecovery(){
     }
   };
 }
+/* ---------- تأكيد البريد من رابط الرسالة ---------- */
+let authNotice="";
+async function enterConfirm(){
+  const p=recoveryParams();
+  const type=p.get("type"),at=p.get("access_token");
+  if(type!=="signup"||!at)return false;
+  history.replaceState(null,"",location.pathname);
+  try{
+    const s={access_token:at,refresh_token:p.get("refresh_token")||"",expires_at:Math.floor(Date.now()/1000)+Number(p.get("expires_in")||3600)};
+    const prev=session;session=s;
+    try{s.user=await sb("/auth/v1/user")}catch(e){session=prev;throw e}
+    session=s;localStorage.setItem("masroufi_session",JSON.stringify(s));
+    rememberUsername(s.user?.user_metadata?.username,s.user?.email);
+    authNotice="تم تأكيد بريدك بنجاح، أهلًا بك في مصروفي";
+  }catch(e){
+    authNotice="";
+    recoveryError="رابط تأكيد البريد منتهي الصلاحية أو سبق استخدامه. سجّل دخولك، وإن طلب تأكيد البريد أعد إرسال الرسالة.";
+  }
+  return true;
+}
 async function loadAll(){
   userId=session.user.id;username=session.user.user_metadata?.username||"";
+  rememberUsername(username,session.user.email);
   const [c,p,st,ar,t]=await Promise.all([
     sb("/rest/v1/categories?select=*&order=sort_order.asc,created_at.asc"),
     sb("/rest/v1/presets?select=*&order=created_at.asc"),
@@ -370,7 +395,7 @@ function renderSettings(){
   <button class="ghost" data-act="checkInbox">فحص الرسائل الواصلة الآن</button>
   <button class="ghost" data-act="paste">لصق رسالة بنك يدويًا</button></div>
   <div class="card"><div class="section-head" style="margin-top:0"><h2>حسابك وكلمة المرور</h2></div>
-  <p style="line-height:1.9;font-weight:600;color:var(--muted)">اسم مستخدمك: <b>${esc(username||"—")}</b> — وهو اسم اخترته عند إنشاء الحساب، وليس بريدًا إلكترونيًا. غيّر كلمة مرورك هنا وأنت مسجّل، واحفظها في تطبيق «كلمات المرور» بآيفونك.</p>
+  <p style="line-height:1.9;font-weight:600;color:var(--muted)">اسم مستخدمك: <b>${esc(username||"—")}</b>${session?.user?.email&&!/@masroofy\.local$/i.test(session.user.email)?`<br>بريدك: <b dir="ltr">${esc(session.user.email)}</b> — تدخل به أو باسم المستخدم، واستعادة كلمة المرور تصله.`:" — حساب قديم باسم مجرد غير مربوط ببريد."}<br>غيّر كلمة مرورك هنا وأنت مسجّل، واحفظها في تطبيق «كلمات المرور» بآيفونك.</p>
   <label>كلمة المرور الجديدة</label><input id="newPass" type="password" autocomplete="new-password" placeholder="٦ أحرف على الأقل">
   <label>تأكيد كلمة المرور</label><input id="newPass2" type="password" autocomplete="new-password" placeholder="••••••••">
   <button class="ghost" data-act="changePass">تغيير كلمة المرور</button></div>
@@ -381,39 +406,98 @@ function renderSettings(){
   <button class="danger-btn" data-act="logout">تسجيل الخروج</button></div>
   <p class="support">للدعم: support@byyassmin.com</p></div>`;
 }
+function renderConfirmEmail(email){
+  $("#bottomNav").hidden=true;
+  $("#app").innerHTML=`<div class="auth"><div class="auth-hero"><div class="brand-mark">م</div><h1>مصروفي</h1><p>تأكيد البريد الإلكتروني</p></div>
+  <div class="card">
+  <div class="info" style="line-height:1.9;text-align:start">أرسلنا رابط التأكيد إلى بريدك <b dir="ltr">${esc(email)}</b>، افتحه ثم سجّل دخولك. إن لم تجد الرسالة ابحث في «البريد غير المرغوب».</div>
+  <div id="confirmMsg"></div>
+  <button class="primary" id="confirmLoginBtn">فتحت الرابط، سجّل دخولي</button>
+  <button class="ghost" id="resendBtn">إعادة إرسال رسالة التأكيد</button>
+  </div>
+  <p class="support">للدعم: support@byyassmin.com</p></div>`;
+  $("#confirmLoginBtn").onclick=()=>renderAuth();
+  $("#resendBtn").onclick=async()=>{
+    const msg=$("#confirmMsg"),btn=$("#resendBtn");btn.disabled=true;
+    try{
+      await sb("/auth/v1/resend?redirect_to="+encodeURIComponent(authRedirect()),{method:"POST",body:JSON.stringify({type:"signup",email})});
+      msg.innerHTML=`<div class="info">أعدنا إرسال رابط التأكيد إلى بريدك، افتحه ثم سجّل دخولك.</div>`;
+    }catch(e){
+      msg.innerHTML=`<div class="err">${/rate|too many|seconds/i.test(e.message)?"انتظر قليلًا ثم أعد الإرسال، فالرسائل محدودة بوقت بين كل رسالة وأخرى.":"تعذر إعادة الإرسال الآن، حاول بعد قليل."}</div>`;
+    }
+    setTimeout(()=>{btn.disabled=false},30000);
+  };
+}
 function renderAuth(){
   $("#app").innerHTML=`<div class="auth"><div class="auth-hero"><div class="brand-mark">م</div><h1>مصروفي</h1><p>مصروفاتك مرتبة، ورسائل بنكك تُسجَّل عنك</p></div>
   <div class="card"><div class="seg"><button id="tabLogin" class="on-inc">تسجيل الدخول</button><button id="tabSignup">حساب جديد</button></div>
-  <label>اسم المستخدم</label><input id="authUser" autocomplete="username" placeholder="اسمك">
+  <label id="authUserLabel">اسم المستخدم أو البريد الإلكتروني</label><input id="authUser" autocomplete="username" placeholder="اسمك أو بريدك">
+  <div id="emailRow" hidden><label>البريد الإلكتروني</label><input id="authEmail" type="email" autocomplete="email" inputmode="email" dir="ltr" style="text-align:left" placeholder="name@example.com">
+  <p class="hint" style="margin-top:6px">يصلك رابط تأكيد على هذا البريد لتفعيل حسابك، وبه تستعيد كلمة المرور إن نسيتها.</p></div>
   <label>كلمة المرور</label><input id="authPass" type="password" autocomplete="current-password" placeholder="••••••••">
   <div id="authMsg">${recoveryError?`<div class="err">${esc(recoveryError)}</div>`:""}</div>
   <button class="primary" id="authBtn">دخول</button>
   <button class="link" id="forgotBtn" style="display:block;margin:14px auto 0">نسيت اسم المستخدم أو كلمة المرور؟</button>
-  <div id="forgotBox" hidden><div class="info" style="line-height:1.9;text-align:start">اسم المستخدم هو <b>الاسم الذي اخترته عند إنشاء الحساب</b>، وليس بريدك الإلكتروني، وحروف الإنجليزية الكبيرة والصغيرة لا تفرق. حسابك غير مربوط ببريد حقيقي، فلا توجد رسالة استعادة بالبريد.<br>١) إن كنت سجّلت دخولك سابقًا على هذا الآيفون ولم تخرج، أغلق التطبيق وافتحه من رابطه الأصلي فقد تدخل تلقائيًا بجلستك المحفوظة، ثم غيّر كلمة المرور من الإعدادات.<br>٢) ابحث في تطبيق «كلمات المرور» بآيفونك عن turkik69.github.io فقد تكون محفوظة.<br>٣) إن تعذّر كل ذلك، تواصل مع الدعم: support@byyassmin.com</div></div></div>
+  <div id="forgotBox" hidden><div class="info" style="line-height:1.9;text-align:start"><b>حسابك الجديد ببريد حقيقي؟</b> اكتب بريدك أسفل وسنرسل لك رابط استعادة كلمة المرور.<br><b>حسابك القديم باسم مجرد؟</b> اسم المستخدم هو الاسم الذي اخترته عند إنشاء الحساب، وحروف الإنجليزية الكبيرة والصغيرة لا تفرق، وهو غير مربوط ببريد فلا تصله رسالة استعادة. ابحث في تطبيق «كلمات المرور» بآيفونك عن turkik69.github.io فقد تكون كلمة المرور محفوظة، وإن تعذّر كل ذلك أنشئ حسابًا جديدًا ببريدك أو تواصل مع الدعم: support@byyassmin.com</div>
+  <label>بريدك الإلكتروني لاستعادة كلمة المرور</label><input id="forgotEmail" type="email" autocomplete="email" inputmode="email" dir="ltr" style="text-align:left" placeholder="name@example.com">
+  <button class="ghost" id="recoverBtn">أرسل رابط استعادة كلمة المرور</button>
+  <div id="recoverMsg"></div></div></div>
   <p class="support">بياناتك محفوظة في حسابك، ولا يراها غيرك</p></div>`;
   let mode="login";
-  const setMode=m=>{mode=m;$("#tabLogin").className=m==="login"?"on-inc":"";$("#tabSignup").className=m==="signup"?"on-inc":"";$("#authBtn").textContent=m==="login"?"دخول":"إنشاء الحساب"};
+  const setMode=m=>{mode=m;$("#tabLogin").className=m==="login"?"on-inc":"";$("#tabSignup").className=m==="signup"?"on-inc":"";$("#authBtn").textContent=m==="login"?"دخول":"إنشاء الحساب";$("#emailRow").hidden=m!=="signup";$("#authUserLabel").textContent=m==="login"?"اسم المستخدم أو البريد الإلكتروني":"اسم المستخدم";$("#authUser").placeholder=m==="login"?"اسمك أو بريدك":"اسمك";$("#authPass").autocomplete=m==="login"?"current-password":"new-password"};
   $("#tabLogin").onclick=()=>setMode("login");$("#tabSignup").onclick=()=>setMode("signup");
-  $("#forgotBtn").onclick=()=>{const b=$("#forgotBox");b.hidden=!b.hidden};
+  $("#forgotBtn").onclick=()=>{const b=$("#forgotBox");b.hidden=!b.hidden;if(!b.hidden&&isEmail($("#authUser").value))$("#forgotEmail").value=$("#authUser").value.trim()};
+  $("#recoverBtn").onclick=async()=>{
+    const email=$("#forgotEmail").value.trim().toLowerCase(),msg=$("#recoverMsg");
+    if(!isEmail(email)){msg.innerHTML=`<div class="err">اكتب بريدًا إلكترونيًا صحيحًا</div>`;return}
+    $("#recoverBtn").disabled=true;
+    try{
+      await sb("/auth/v1/recover?redirect_to="+encodeURIComponent(authRedirect()),{method:"POST",body:JSON.stringify({email})});
+      msg.innerHTML=`<div class="info">إن كان هذا البريد مسجلًا في مصروفي، فسيصلك رابط استعادة كلمة المرور. افتحه وضع كلمة جديدة.</div>`;
+    }catch(e){
+      msg.innerHTML=`<div class="err">${/rate|too many|seconds/i.test(e.message)?"انتظر قليلًا ثم حاول مرة أخرى، فالرسائل محدودة بوقت بين كل رسالة وأخرى.":"تعذر إرسال رابط الاستعادة الآن، حاول بعد قليل."}</div>`;
+    }
+    setTimeout(()=>{$("#recoverBtn").disabled=false},30000);
+  };
   $("#authBtn").onclick=async()=>{
     const u=$("#authUser").value.trim(),p=$("#authPass").value,msg=$("#authMsg");
+    const email=mode==="signup"?$("#authEmail").value.trim().toLowerCase():"";
     if(!u||!p){msg.innerHTML=`<div class="err">اكتب اسم المستخدم وكلمة المرور</div>`;return}
+    if(mode==="signup"&&!isEmail(email)){msg.innerHTML=`<div class="err">اكتب بريدًا إلكترونيًا صحيحًا، فعليه يصلك رابط تأكيد حسابك</div>`;return}
+    if(mode==="signup"&&p.length<6){msg.innerHTML=`<div class="err">كلمة المرور ٦ أحرف على الأقل</div>`;return}
     $("#authBtn").disabled=true;
     try{
-      const email=usernameToEmail(u);
       if(mode==="signup"){
-        await sb("/auth/v1/signup",{method:"POST",body:JSON.stringify({email,password:p,data:{username:u}})});
-        msg.innerHTML=`<div class="info">تم إنشاء حسابك، سجّل دخولك الآن</div>`;setMode("login");
+        const d=await sb("/auth/v1/signup?redirect_to="+encodeURIComponent(authRedirect()),{method:"POST",body:JSON.stringify({email,password:p,data:{username:u}})});
+        rememberUsername(u,email);
+        if(d?.access_token){
+          session=d;localStorage.setItem("masroufi_session",JSON.stringify(session));
+          await loadAll();screen="home";render();checkInbox(false);toast("تم إنشاء حسابك، أهلًا بك في مصروفي");
+          return;
+        }
+        if(d?.user&&Array.isArray(d.user.identities)&&d.user.identities.length===0){
+          msg.innerHTML=`<div class="err">هذا البريد مسجل في مصروفي من قبل. سجّل دخولك به، أو استعد كلمة المرور من «نسيت اسم المستخدم أو كلمة المرور؟» أسفل.</div>`;
+          $("#authBtn").disabled=false;return;
+        }
+        renderConfirmEmail(email);return;
       }else{
-        session=await sb("/auth/v1/token?grant_type=password",{method:"POST",body:JSON.stringify({email,password:p})});
+        const loginEmail=emailForLogin(u);
+        try{
+          session=await sb("/auth/v1/token?grant_type=password",{method:"POST",body:JSON.stringify({email:loginEmail,password:p})});
+        }catch(e){
+          if(e.code==="email_not_confirmed"||/email not confirmed/i.test(e.message)){renderConfirmEmail(loginEmail);return}
+          throw e;
+        }
         localStorage.setItem("masroufi_session",JSON.stringify(session));
         await loadAll();screen="home";render();checkInbox(false);toast("أهلًا بك في مصروفي");
       }
-    }catch(e){msg.innerHTML=`<div class="err">${mode==="login"?"اسم المستخدم أو كلمة المرور غير صحيحة":esc(e.message)}</div>`}
+    }catch(e){
+      const m=e.message||"";
+      msg.innerHTML=`<div class="err">${mode==="login"?"اسم المستخدم أو البريد أو كلمة المرور غير صحيحة":/already registered|already exists/i.test(m)?"هذا البريد مسجل في مصروفي من قبل، سجّل دخولك به":/password/i.test(m)?"كلمة المرور ضعيفة، اجعلها ٦ أحرف على الأقل":/invalid.*email|email.*invalid/i.test(m)?"البريد الإلكتروني غير صحيح":/rate|too many/i.test(m)?"محاولات كثيرة، انتظر قليلًا ثم حاول مرة أخرى":esc(m)}</div>`;
+    }
     $("#authBtn").disabled=false;
   };
 }
-
 /* ---------- النوافذ ---------- */
 function openSheet(html){$("#sheetRoot").innerHTML=`<div class="sheet-back" data-act="closeSheet"><div class="sheet"><div class="sheet-grab"></div>${html}</div></div>`}
 function closeSheet(){$("#sheetRoot").innerHTML=""}
@@ -577,6 +661,7 @@ async function boot(){
     if("serviceWorker"in navigator)navigator.serviceWorker.register("sw.js?v="+VERSION).catch(()=>{});
     return;
   }
+  await enterConfirm();
   if(!session){try{const legacy=JSON.parse(localStorage.getItem("sb-zsauxbixkcmsuugeekzu-auth-token")||"null");const cand=legacy?.currentSession||legacy;if(cand?.refresh_token&&cand?.user){session=cand;localStorage.setItem("masroufi_session",JSON.stringify(cand))}}catch(e){}}
   if(session){
     if(session.expires_at&&session.expires_at*1000<Date.now()+60000)await refreshSession();
@@ -584,6 +669,7 @@ async function boot(){
   }
   render();
   setTimeout(()=>$("#splash").classList.add("hide"),450);
+  if(authNotice)toast(authNotice);
   if(session)checkInbox(false);
   if("serviceWorker"in navigator){
     navigator.serviceWorker.register("sw.js?v="+VERSION).then(reg=>{
