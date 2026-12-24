@@ -1,5 +1,5 @@
-const CACHE = "masroufi-v20261224-4";
-const SHELL = ["./", "index.html", "app.css?v=20261224-4", "app.js?v=20261224-4", "manifest.webmanifest", "icon.svg"];
+const CACHE = "masroufi-v20261224-5";
+const SHELL = ["./", "index.html", "app.css?v=20261224-5", "app.js?v=20261224-5", "manifest.webmanifest", "icon.svg"];
 self.addEventListener("install", e => {
   e.waitUntil(caches.open(CACHE).then(c => c.addAll(SHELL)).then(() => self.skipWaiting()));
 });
@@ -16,4 +16,34 @@ self.addEventListener("fetch", e => {
       return res;
     }).catch(() => caches.match(e.request, { ignoreSearch: true }))
   );
+});
+
+self.addEventListener("push", e => {
+  let d = {};
+  try { d = e.data ? e.data.json() : {}; } catch (_) { d = { body: e.data ? e.data.text() : "" }; }
+  const title = d.title || "مصروفي: عملية بنكية جديدة";
+  e.waitUntil(self.registration.showNotification(title, {
+    body: d.body || "وصلت عملية جديدة بانتظار مراجعتك",
+    icon: "icon.svg",
+    badge: "icon.svg",
+    dir: "rtl",
+    lang: "ar",
+    tag: d.tag || "masroufi-bank",
+    data: { url: d.url || "./?review=1" }
+  }));
+});
+self.addEventListener("notificationclick", e => {
+  e.notification.close();
+  const target = new URL((e.notification.data && e.notification.data.url) || "./?review=1", self.location.href).href;
+  e.waitUntil((async () => {
+    const wins = await self.clients.matchAll({ type: "window", includeUncontrolled: true });
+    for (const w of wins) {
+      if (new URL(w.url).origin === self.location.origin) {
+        await w.focus();
+        w.postMessage({ type: "open-review" });
+        return;
+      }
+    }
+    await self.clients.openWindow(target);
+  })());
 });

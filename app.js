@@ -2,7 +2,8 @@
 const SB_URL="https://vpsoxbvafsmbphuszxnt.supabase.co";
 const SB_KEY="sb_publishable_MPCLUT72GUEjpXeV91x0Ow_rPvBAIwT";
 const WORKER="https://masroufi-bank.turki-k69.workers.dev";
-const VERSION="20261224-4";
+const VERSION="20261224-5";
+const VAPID_PUBLIC="BGsPMFMtajwctzBI3wVw8QYs5CYjWfRlSvvNnhDvV9P9KYs0alsWf_HE1CiSIBCIk3OWd07jQOf73M1S0yVz8YA";
 const $=s=>document.querySelector(s);
 const esc=s=>String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 const fmt=n=>Number(n||0).toLocaleString("ar-OM",{minimumFractionDigits:3,maximumFractionDigits:3});
@@ -416,6 +417,45 @@ function renderBudget(){
   <button class="ghost" data-act="addCat">إضافة التصنيف</button></div>
   </div>`;
 }
+
+/* ---------- إشعارات العمليات البنكية ---------- */
+function urlB64ToUint8(s){const pad="=".repeat((4-s.length%4)%4);const b=atob((s+pad).replace(/-/g,"+").replace(/_/g,"/"));return Uint8Array.from(b,c=>c.charCodeAt(0))}
+function pushSupported(){return "serviceWorker"in navigator&&"PushManager"in window&&"Notification"in window}
+async function currentPushSub(){if(!pushSupported())return null;const reg=await navigator.serviceWorker.ready;return reg.pushManager.getSubscription()}
+async function updatePushStatus(){
+  const el=$("#pushStatus");if(!el)return;
+  if(!pushSupported()){el.textContent="هذا المتصفح لا يدعم الإشعارات. افتح «مصروفي» من أيقونته على الشاشة الرئيسية؛ إن لم تكن مثبتة: زر المشاركة في سفاري ← «إضافة إلى الشاشة الرئيسية»، ثم افتحه من الأيقونة وفعّل الإشعارات هنا.";return}
+  if(Notification.permission==="denied"){el.textContent="الإشعارات محظورة لهذا التطبيق. فعّلها من إعدادات آيفون ← الإشعارات ← مصروفي، ثم عد واضغط «تفعيل الإشعارات».";return}
+  try{const sub=await currentPushSub();el.textContent=sub?"الإشعارات مفعّلة على هذا الهاتف ✅ سيصلك تنبيه عند كل خصم أو إيداع جديد.":"الإشعارات غير مفعّلة بعد. اضغط «تفعيل الإشعارات» ووافق على السماح."}
+  catch(e){el.textContent="تعذر فحص حالة الإشعارات الآن."}
+}
+async function enablePush(){
+  if(!pushSupported()){toast("افتح مصروفي من أيقونته على الشاشة الرئيسية لتفعيل الإشعارات");updatePushStatus();return}
+  const perm=await Notification.requestPermission();
+  if(perm!=="granted"){toast("لم يُسمح بالإشعارات");updatePushStatus();return}
+  const reg=await navigator.serviceWorker.ready;
+  let sub=await reg.pushManager.getSubscription();
+  if(!sub)sub=await reg.pushManager.subscribe({userVisibleOnly:true,applicationServerKey:urlB64ToUint8(VAPID_PUBLIC)});
+  const r=await fetch(WORKER+"/subscribe?key="+encodeURIComponent(bankSecret()),{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({subscription:sub.toJSON()})});
+  if(!r.ok)throw new Error("subscribe");
+  toast("فُعّلت الإشعارات ✅ جرّب «إرسال إشعار تجريبي»");
+  updatePushStatus();
+}
+async function disablePush(){
+  const sub=await currentPushSub();
+  if(sub){
+    await fetch(WORKER+"/unsubscribe?key="+encodeURIComponent(bankSecret()),{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({endpoint:sub.endpoint})}).catch(()=>{});
+    await sub.unsubscribe().catch(()=>{});
+  }
+  toast("أُوقفت الإشعارات على هذا الهاتف");updatePushStatus();
+}
+async function testPush(){
+  const sub=await currentPushSub();
+  if(!sub){toast("فعّل الإشعارات أولًا");return}
+  const r=await fetch(WORKER+"/test-push?key="+encodeURIComponent(bankSecret()),{method:"POST",headers:{"Content-Type":"application/json"},body:"{}"});
+  const d=await r.json().catch(()=>({}));
+  toast(d.sent?"أُرسل الإشعار التجريبي، انظر أعلى شاشتك":"تعذر إرسال الإشعار التجريبي الآن");
+}
 function bankSecret(){let s=localStorage.getItem("masroufi_bank_secret");if(!s){const a=new Uint8Array(24);crypto.getRandomValues(a);s=[...a].map(x=>x.toString(16).padStart(2,"0")).join("");localStorage.setItem("masroufi_bank_secret",s)}return s}
 function renderSettings(){
   const url=WORKER+"/inbox?key="+bankSecret();
@@ -432,6 +472,12 @@ function renderSettings(){
   <div class="copy-row"><input id="bankUrl" readonly value="${esc(url)}"><button data-act="copyBank">نسخ</button></div>
   <button class="ghost" data-act="checkInbox">فحص الرسائل الواصلة الآن</button>
   <button class="ghost" data-act="paste">لصق رسالة بنك يدويًا</button></div>
+  <div class="card"><div class="section-head" style="margin-top:0"><h2>إشعارات العمليات البنكية</h2></div>
+  <p style="line-height:1.9;font-weight:600;color:var(--muted)">فعّلها ليصلك إشعار فوري على هاتفك عند وصول خصم أو إيداع جديد من بنوكك، دون فتح التطبيق. تعمل من أيقونة «مصروفي» المثبتة على الشاشة الرئيسية.</p>
+  <div id="pushStatus" class="info">جارٍ فحص حالة الإشعارات…</div>
+  <button class="primary" data-act="enablePush">تفعيل الإشعارات</button>
+  <button class="ghost" data-act="testPush">إرسال إشعار تجريبي</button>
+  <button class="ghost" data-act="disablePush">إيقاف الإشعارات</button></div>
   <div class="card"><div class="section-head" style="margin-top:0"><h2>حسابك وكلمة المرور</h2></div>
   <p style="line-height:1.9;font-weight:600;color:var(--muted)">اسم مستخدمك: <b>${esc(username||"—")}</b>${session?.user?.email&&!/@masroofy\.local$/i.test(session.user.email)?`<br>بريدك: <b dir="ltr">${esc(session.user.email)}</b> — تدخل به أو باسم المستخدم، واستعادة كلمة المرور تصله.`:" — حساب قديم باسم مجرد غير مربوط ببريد."}<br>غيّر كلمة مرورك هنا وأنت مسجّل، واحفظها في تطبيق «كلمات المرور» بآيفونك.</p>
   <label>كلمة المرور الجديدة</label><input id="newPass" type="password" autocomplete="new-password" placeholder="٦ أحرف على الأقل">
@@ -443,6 +489,7 @@ function renderSettings(){
   <button class="ghost" data-act="closePeriod">إغلاق الفترة وأرشفتها</button>
   <button class="danger-btn" data-act="logout">تسجيل الخروج</button></div>
   <p class="support">للدعم: support@byyassmin.com</p></div>`;
+  setTimeout(updatePushStatus,0);
 }
 function renderConfirmEmail(email){
   $("#bottomNav").hidden=true;
@@ -587,6 +634,7 @@ async function checkInbox(announce=true){
     if((d.items||[]).length)await fetch(WORKER+"/ack?key="+encodeURIComponent(bankSecret()),{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({ids:(d.items||[]).map(i=>i.id)})});
     if(added){render();toast(added+" عملية جديدة من البنك بانتظار مراجعتك")}
     else if(announce)toast("لا رسائل جديدة واصلة");
+    return added;
   }catch(e){if(announce)toast("تعذر فحص الرسائل، جرّب لاحقًا")}
 }
 
@@ -668,6 +716,9 @@ document.addEventListener("click",async e=>{
     }
     else if(act==="copyBank"){await navigator.clipboard.writeText($("#bankUrl").value);toast("نُسخ رابطك السري")}
     else if(act==="checkInbox")checkInbox(true);
+    else if(act==="enablePush")await enablePush();
+    else if(act==="disablePush")await disablePush();
+    else if(act==="testPush")await testPush();
     else if(act==="export"){
       const blob=new Blob([JSON.stringify({transactions:txs,categories:cats,presets,archives,exported_at:new Date().toISOString()},null,2)],{type:"application/json"});
       const a=document.createElement("a");a.href=URL.createObjectURL(blob);a.download="بياناتي-المالية.json";a.click();URL.revokeObjectURL(a.href);
@@ -708,7 +759,8 @@ async function boot(){
   render();
   setTimeout(()=>$("#splash").classList.add("hide"),450);
   if(authNotice)toast(authNotice);
-  if(session)checkInbox(false);
+  if(session){const wantReview=new URLSearchParams(location.search).get("review")==="1";checkInbox(false).then(()=>{if(wantReview){history.replaceState(null,"",location.pathname);openReview()}})}
+  if("serviceWorker"in navigator)navigator.serviceWorker.addEventListener("message",e=>{if(e.data&&e.data.type==="open-review"&&session){checkInbox(false).then(()=>openReview())}});
   if("serviceWorker"in navigator){
     navigator.serviceWorker.register("sw.js?v="+VERSION).then(reg=>{
       document.addEventListener("visibilitychange",()=>{if(!document.hidden){reg.update();if(session)checkInbox(false)}});
