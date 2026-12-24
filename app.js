@@ -2,7 +2,7 @@
 const SB_URL="https://vpsoxbvafsmbphuszxnt.supabase.co";
 const SB_KEY="sb_publishable_MPCLUT72GUEjpXeV91x0Ow_rPvBAIwT";
 const WORKER="https://masroufi-bank.turki-k69.workers.dev";
-const VERSION="20261223-7";
+const VERSION="20261224-1";
 const $=s=>document.querySelector(s);
 const esc=s=>String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 const fmt=n=>Number(n||0).toLocaleString("ar-OM",{minimumFractionDigits:3,maximumFractionDigits:3});
@@ -234,21 +234,25 @@ const HINTS=[["مواصلات",["SHELL","OMAN OIL","AL MAHA","PETROL","FUEL","ST
 ["ترفيه",["CINEMA","VOX","سينما"]]];
 function guessCat(text){const up=(text||"").toUpperCase();for(const[c,ks]of HINTS)if(ks.some(k=>up.includes(k.toUpperCase()))&&cats.some(x=>x.name===c))return c;return cats.find(x=>x.name==="أخرى")?.name||cats[0]?.name||"أخرى"}
 function parseBank(text){
-  const t=" "+text.replace(/\s+/g," ").trim()+" ";
-  let amount=null,m;
-  const amtPats=[/(?:OMR|ر\.?\s?ع\.?|ريال)\s*([\d,]+\.\d{1,3})/i,/([\d,]+\.\d{1,3})\s*(?:OMR|ر\.?\s?ع\.?|ريال)/i,/(?:خصم|شراء|دفع|سحب|debit(?:ed)?|purchase|pos|amount)[:\s]*(?:OMR)?\s*([\d,]+\.\d{1,3})/i];
-  for(const p of amtPats){m=t.match(p);if(m){amount=parseFloat(m[1].replace(/,/g,""));break}}
-  let balance=null;
-  m=t.match(/(?:الرصيد|رصيدك|balance|bal\.?)[:\s]*(?:OMR|ر\.?\s?ع\.?)?\s*([\d,]+\.\d{1,3})/i);
-  if(m)balance=parseFloat(m[1].replace(/,/g,""));
+  const normDigits=s=>s.replace(/[٠-٩]/g,d=>"٠١٢٣٤٥٦٧٨٩".indexOf(d)).replace(/٫/g,".").replace(/٬/g,",");
+  const t=" "+normDigits(text).replace(/\s+/g," ").trim()+" ";
+  let m;
+  // الرصيد أولًا حتى لا يُلتقط كمبلغ
+  let balance=null, tNoBal=t;
+  m=t.match(/(?:الرصيد(?:\s+الحالي|\s+المتاح)?|رصيدك(?:\s+الحالي|\s+المتاح)?|رصيد|available\s+balance|avl\.?\s*bal\.?|balance|bal\.?)[^\d]{0,25}?([\d,]+(?:\.\d{1,3})?)/i);
+  if(m){balance=parseFloat(m[1].replace(/,/g,""));tNoBal=t.replace(m[0]," ")}
+  let amount=null;
+  const amtPats=[/(?:OMR|ر\.?\s?ع\.?|ريال(?:\s+عماني)?)\s*([\d,]+(?:\.\d{1,3})?)/i,/([\d,]+(?:\.\d{1,3})?)\s*(?:OMR|ر\.?\s?ع\.?|ريال)/i,/(?:خصم|شراء|دفع|سحب|مبلغ|debit(?:ed)?|purchase|pos|amount)[:\s]*(?:OMR|ر\.?\s?ع\.?)?\s*([\d,]+(?:\.\d{1,3})?)/i];
+  for(const p of amtPats){m=tNoBal.match(p);if(m){amount=parseFloat(m[1].replace(/,/g,""));break}}
   let date=today();
   m=t.match(/(\d{4})[-/](\d{1,2})[-/](\d{1,2})/)||t.match(/(\d{1,2})[-/](\d{1,2})[-/](\d{4})/);
   if(m){const[a,b,c]=[m[1],m[2],m[3]];date=a.length===4?`${a}-${b.padStart(2,"0")}-${c.padStart(2,"0")}`:`${c}-${b.padStart(2,"0")}-${a.padStart(2,"0")}`}
   let merchant="";
-  const merPats=[/(?:لدى|عند|في|من|at|merchant)[:\s]+([A-Za-z\u0621-\u064A][A-Za-z0-9\u0621-\u064A &.\-]{2,40}?)(?=\.|،|,|\s+(?:بتاريخ|رصيد|on|balance|ref|رقم)|$)/i,
-    /(?:POS|شراء|purchase)\s+(?:OMR\s*[\d.]+\s+)?(?:at\s+)?([A-Za-z][A-Za-z0-9 &.\-]{2,40}?)(?=\.|,|\s+(?:on|balance|ref)|$)/i];
+  const merPats=[/(?:لدى|عند|at|merchant)[:\s]+([A-Za-z\u0621-\u064A][A-Za-z0-9\u0621-\u064A &.\-]{2,40}?)(?=\.|،|,|\s+(?:بتاريخ|رصيد|on|balance|ref|رقم)|$)/i,
+    /(?:POS|شراء|purchase)\s+(?:OMR\s*[\d.]+\s+)?(?:at\s+)?([A-Za-z][A-Za-z0-9 &.\-]{2,40}?)(?=\.|,|\s+(?:on|balance|ref)|$)/i,
+    /(?:في|من)[:\s]+([A-Za-z\u0621-\u064A][A-Za-z0-9\u0621-\u064A &.\-]{2,40}?)(?=\.|،|,|\s+(?:بتاريخ|رصيد|on|balance|ref|رقم)|$)/i];
   for(const p of merPats){m=t.match(p);if(m&&!/^\d/.test(m[1].trim())){merchant=m[1].trim().replace(/\s+/g," ");break}}
-  const income=/إيداع|ايداع|راتب|credited|deposit|salary|تحويل وارد/i.test(t)&&!/خصم|debit/i.test(t);
+  const income=/إيداع|ايداع|راتب|credited|deposit|salary|تحويل وارد|أُضيف|اضيف/i.test(t)&&!/خصم|debit/i.test(t);
   return{amount,merchant,date,balance,type:income?"income":"expense",category:income?"دخل":guessCat(merchant+" "+t)};
 }
 async function hashText(s){try{const b=await crypto.subtle.digest("SHA-256",new TextEncoder().encode(s.trim().toLowerCase()));return[...new Uint8Array(b)].map(x=>x.toString(16).padStart(2,"0")).join("")}catch(e){let h=0;for(const c of s)h=((h<<5)-h+c.charCodeAt(0))|0;return"h"+h}}
