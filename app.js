@@ -2,7 +2,7 @@
 const SB_URL="https://vpsoxbvafsmbphuszxnt.supabase.co";
 const SB_KEY="sb_publishable_MPCLUT72GUEjpXeV91x0Ow_rPvBAIwT";
 const WORKER="https://masroufi-bank.turki-k69.workers.dev";
-const VERSION="20261224-1";
+const VERSION="20261224-2";
 const $=s=>document.querySelector(s);
 const esc=s=>String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 const fmt=n=>Number(n||0).toLocaleString("ar-OM",{minimumFractionDigits:3,maximumFractionDigits:3});
@@ -237,7 +237,6 @@ function parseBank(text){
   const normDigits=s=>s.replace(/[٠-٩]/g,d=>"٠١٢٣٤٥٦٧٨٩".indexOf(d)).replace(/٫/g,".").replace(/٬/g,",");
   const t=" "+normDigits(text).replace(/\s+/g," ").trim()+" ";
   let m;
-  // الرصيد أولًا حتى لا يُلتقط كمبلغ
   let balance=null, tNoBal=t;
   m=t.match(/(?:الرصيد(?:\s+الحالي|\s+المتاح)?|رصيدك(?:\s+الحالي|\s+المتاح)?|رصيد|available\s+balance|avl\.?\s*bal\.?|balance|bal\.?)[^\d]{0,25}?([\d,]+(?:\.\d{1,3})?)/i);
   if(m){balance=parseFloat(m[1].replace(/,/g,""));tNoBal=t.replace(m[0]," ")}
@@ -248,11 +247,19 @@ function parseBank(text){
   m=t.match(/(\d{4})[-/](\d{1,2})[-/](\d{1,2})/)||t.match(/(\d{1,2})[-/](\d{1,2})[-/](\d{4})/);
   if(m){const[a,b,c]=[m[1],m[2],m[3]];date=a.length===4?`${a}-${b.padStart(2,"0")}-${c.padStart(2,"0")}`:`${c}-${b.padStart(2,"0")}-${a.padStart(2,"0")}`}
   let merchant="";
-  const merPats=[/(?:لدى|عند|at|merchant)[:\s]+([A-Za-z\u0621-\u064A][A-Za-z0-9\u0621-\u064A &.\-]{2,40}?)(?=\.|،|,|\s+(?:بتاريخ|رصيد|on|balance|ref|رقم)|$)/i,
+  const merPats=[
+    // صيغة بنك مسقط: You have sent OMR .. to NAME from your a/c
+    /\bsent\s+(?:OMR\s*)?[\d,]+(?:\.\d{1,3})?\s+to\s+([A-Za-z\u0621-\u064A][A-Za-z0-9\u0621-\u064A &.\-]{1,40}?)(?=\s+from\s+your|\s+using|\.|,|$)/i,
+    // الإيداع الوارد: You have received OMR .. from NAME
+    /\breceived\s+(?:OMR\s*)?[\d,]+(?:\.\d{1,3})?\s+from\s+([A-Za-z\u0621-\u064A][A-Za-z0-9\u0621-\u064A &.\-]{1,40}?)(?=\s+to\s+your|\s+in\s+your|\s+using|\.|,|$)/i,
+    /(?:transferred|paid)\s+(?:OMR\s*)?[\d,]+(?:\.\d{1,3})?\s+to\s+([A-Za-z\u0621-\u064A][A-Za-z0-9\u0621-\u064A &.\-]{1,40}?)(?=\s+from|\s+using|\.|,|$)/i,
+    /(?:credited|deposited)(?:\s+with)?\s+(?:OMR\s*)?[\d,]+(?:\.\d{1,3})?(?:\s+(?:from|by)\s+([A-Za-z\u0621-\u064A][A-Za-z0-9\u0621-\u064A &.\-]{1,40}?)(?=\s+to\s+your|\s+using|\.|,|$))?/i,
+    /(?:لدى|عند|at|merchant)[:\s]+([A-Za-z\u0621-\u064A][A-Za-z0-9\u0621-\u064A &.\-]{2,40}?)(?=\.|،|,|\s+(?:بتاريخ|رصيد|on|balance|ref|رقم)|$)/i,
     /(?:POS|شراء|purchase)\s+(?:OMR\s*[\d.]+\s+)?(?:at\s+)?([A-Za-z][A-Za-z0-9 &.\-]{2,40}?)(?=\.|,|\s+(?:on|balance|ref)|$)/i,
     /(?:في|من)[:\s]+([A-Za-z\u0621-\u064A][A-Za-z0-9\u0621-\u064A &.\-]{2,40}?)(?=\.|،|,|\s+(?:بتاريخ|رصيد|on|balance|ref|رقم)|$)/i];
-  for(const p of merPats){m=t.match(p);if(m&&!/^\d/.test(m[1].trim())){merchant=m[1].trim().replace(/\s+/g," ");break}}
-  const income=/إيداع|ايداع|راتب|credited|deposit|salary|تحويل وارد|أُضيف|اضيف/i.test(t)&&!/خصم|debit/i.test(t);
+  for(const p of merPats){m=t.match(p);if(m&&m[1]&&!/^\d/.test(m[1].trim())){merchant=m[1].trim().replace(/\s+/g," ");break}}
+  const expense=/\bsent\b|\bdebited?\b|\bpurchase\b|خصم|شراء|سحب|حوّلت|حولت|أرسلت|ارسلت/i.test(t);
+  const income=!expense&&/إيداع|ايداع|راتب|credited|deposit|salary|تحويل وارد|أُضيف|اضيف|\breceived\b|استلمت|وارد/i.test(t);
   return{amount,merchant,date,balance,type:income?"income":"expense",category:income?"دخل":guessCat(merchant+" "+t)};
 }
 async function hashText(s){try{const b=await crypto.subtle.digest("SHA-256",new TextEncoder().encode(s.trim().toLowerCase()));return[...new Uint8Array(b)].map(x=>x.toString(16).padStart(2,"0")).join("")}catch(e){let h=0;for(const c of s)h=((h<<5)-h+c.charCodeAt(0))|0;return"h"+h}}
