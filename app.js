@@ -2,7 +2,7 @@
 const SB_URL="https://vpsoxbvafsmbphuszxnt.supabase.co";
 const SB_KEY="sb_publishable_MPCLUT72GUEjpXeV91x0Ow_rPvBAIwT";
 const WORKER="https://masroufi-bank.turki-k69.workers.dev";
-const VERSION="20261224-8";
+const VERSION="20261224-9";
 const VAPID_PUBLIC="BGsPMFMtajwctzBI3wVw8QYs5CYjWfRlSvvNnhDvV9P9KYs0alsWf_HE1CiSIBCIk3OWd07jQOf73M1S0yVz8YA";
 const $=s=>document.querySelector(s);
 const esc=s=>String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
@@ -154,7 +154,7 @@ async function enterRecovery(){
 function renderRecovery(){
   $("#bottomNav").hidden=true;
   const name=session?.user?.user_metadata?.username||"";
-  $("#app").innerHTML=`<div class="auth"><div class="auth-hero"><img class="brand-mark" src="icon-symbol-512.png?v=20261224-8" alt="مصروفي"><h1>مصروفي</h1><p>استعادة كلمة المرور</p></div>
+  $("#app").innerHTML=`<div class="auth"><div class="auth-hero"><img class="brand-mark" src="icon-symbol-512.png?v=20261224-9" alt="مصروفي"><h1>مصروفي</h1><p>استعادة كلمة المرور</p></div>
   <div class="card">
   <p style="line-height:1.9;font-weight:600;color:var(--muted)">${name?`أهلًا <b>${esc(name)}</b>، `:""}ضع كلمة مرور جديدة من اختيارك، وبعد حفظها تدخل حسابك مباشرة وبياناتك كما هي.</p>
   <label>كلمة المرور الجديدة</label><input id="recPass" type="password" autocomplete="new-password" placeholder="٦ أحرف على الأقل">
@@ -374,7 +374,7 @@ async function addPendingFromText(text,source,decision){
 
 /* ---------- العرض ---------- */
 function topBar(title,sub){
-  return `<div class="topbar"><div class="brand"><img class="brand-mark" src="icon-symbol-512.png?v=20261224-8" alt="مصروفي"><div><h1>${esc(title)}</h1><small>${esc(sub||"")}</small></div></div>
+  return `<div class="topbar"><div class="brand"><img class="brand-mark" src="icon-symbol-512.png?v=20261224-9" alt="مصروفي"><div><h1>${esc(title)}</h1><small>${esc(sub||"")}</small></div></div>
   <button class="icon-btn" data-act="review" aria-label="بانتظار المراجعة" style="color:var(--deep)">${icon("bell")}${pending.length?`<span class="badge">${pending.length}</span>`:""}</button></div>`;
 }
 function txRow(t){
@@ -571,7 +571,7 @@ function renderSettings(){
 }
 function renderConfirmEmail(email){
   $("#bottomNav").hidden=true;
-  $("#app").innerHTML=`<div class="auth"><div class="auth-hero"><img class="brand-mark" src="icon-symbol-512.png?v=20261224-8" alt="مصروفي"><h1>مصروفي</h1><p>تأكيد البريد الإلكتروني</p></div>
+  $("#app").innerHTML=`<div class="auth"><div class="auth-hero"><img class="brand-mark" src="icon-symbol-512.png?v=20261224-9" alt="مصروفي"><h1>مصروفي</h1><p>تأكيد البريد الإلكتروني</p></div>
   <div class="card">
   <div class="info" style="line-height:1.9;text-align:start">أرسلنا رابط التأكيد إلى بريدك <b dir="ltr">${esc(email)}</b>، افتحه ثم سجّل دخولك. إن لم تجد الرسالة ابحث في «البريد غير المرغوب».</div>
   <div id="confirmMsg"></div>
@@ -592,7 +592,7 @@ function renderConfirmEmail(email){
   };
 }
 function renderAuth(){
-  $("#app").innerHTML=`<div class="auth"><div class="auth-hero"><img class="brand-mark" src="icon-symbol-512.png?v=20261224-8" alt="مصروفي"><h1>مصروفي</h1><p>مصروفاتك مرتبة، ورسائل بنكك تُسجَّل عنك</p></div>
+  $("#app").innerHTML=`<div class="auth"><div class="auth-hero"><img class="brand-mark" src="icon-symbol-512.png?v=20261224-9" alt="مصروفي"><h1>مصروفي</h1><p>مصروفاتك مرتبة، ورسائل بنكك تُسجَّل عنك</p></div>
   <div class="card"><div class="seg"><button id="tabLogin" class="on-inc">تسجيل الدخول</button><button id="tabSignup">حساب جديد</button></div>
   <label id="authUserLabel">اسم المستخدم أو البريد الإلكتروني</label><input id="authUser" autocomplete="username" placeholder="اسمك أو بريدك">
   <div id="emailRow" hidden><label>البريد الإلكتروني</label><input id="authEmail" type="email" autocomplete="email" inputmode="email" dir="ltr" style="text-align:left" placeholder="name@example.com">
@@ -822,13 +822,25 @@ document.addEventListener("click",async e=>{
 /* زر الإعدادات في الشريط العلوي عبر الضغط على العلامة */
 document.addEventListener("click",e=>{if(e.target.closest(".brand")&&session){screen="settings";render();window.scrollTo(0,0)}});
 
+
+/* شاشة الافتتاح: أنميشن الرمز ~ثانيتين، لا تحجب التحميل، وتُتخطى باللمس */
+const splashStart=performance.now();
+let splashSkipped=false;
+function hideSplash(){
+  const el=$("#splash");if(!el||el.classList.contains("hide"))return;
+  const reduced=window.matchMedia&&matchMedia("(prefers-reduced-motion: reduce)").matches;
+  const wait=splashSkipped||reduced?0:Math.max(0,1500-(performance.now()-splashStart));
+  setTimeout(()=>{el.classList.add("hide");setTimeout(()=>el.remove(),600)},wait);
+}
+document.addEventListener("pointerdown",()=>{splashSkipped=true;if(window.__splashReady)hideSplash()});
+setTimeout(()=>{const el=$("#splash");if(el&&document.querySelector("#app").children.length)hideSplash()},3500);
 /* ---------- الإقلاع والتحديث ---------- */
 async function boot(){
   try{session=JSON.parse(localStorage.getItem("masroufi_session")||"null")}catch(e){session=null}
   if(await enterRecovery()){
     if(recoveryError)session=null;
     render();
-    setTimeout(()=>$("#splash").classList.add("hide"),450);
+    window.__splashReady=true;hideSplash();
     if("serviceWorker"in navigator)navigator.serviceWorker.register("sw.js?v="+VERSION).catch(()=>{});
     return;
   }
@@ -839,7 +851,7 @@ async function boot(){
     try{await loadAll()}catch(e){if(await refreshSession()){try{await loadAll()}catch(e2){session=null}}else session=null}
   }
   render();
-  setTimeout(()=>$("#splash").classList.add("hide"),450);
+  window.__splashReady=true;hideSplash();
   if(authNotice)toast(authNotice);
   if(session){syncBankConfig();const wantReview=new URLSearchParams(location.search).get("review")==="1";checkInbox(false).then(()=>{if(wantReview){history.replaceState(null,"",location.pathname);openReview()}})}
   if("serviceWorker"in navigator)navigator.serviceWorker.addEventListener("message",e=>{if(e.data&&e.data.type==="open-review"&&session){checkInbox(false).then(()=>openReview())}});
