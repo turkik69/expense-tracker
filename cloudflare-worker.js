@@ -20,6 +20,7 @@ const concat=(...arrs)=>{const n=arrs.reduce((a,x)=>a+x.length,0);const out=new 
 function summarize(raw){
   let t=String(raw||"").replace(/[٠-٩]/g,d=>"٠١٢٣٤٥٦٧٨٩".indexOf(d)).replace(/ـ/g,"").replace(/\s+/g," ").trim();
   const income=/received|credited|إيداع|ايداع|لحسابكم|رواتب|salary|cashback/i.test(t)&&!/debited|تم خصم|خصم مبلغ/i.test(t);
+  const typeKnown=income||/debited|تم خصم|خصم مبلغ|\bsent\b|transferred|paid|purchase|شراء|سحب/i.test(t);
   // احذف عبارة الرصيد حتى لا يُلتقط مبلغه
   const noBal=t.replace(/(رصيدك الحالي هو|رصيدك الآن|رصيدك المتاح|الرصيد|available balance(?: is)?|balance(?: is)?)\s*:?\s*(OMR|ر\.ع\.?)?\s*[\d][\d,]*(\.\d+)?\s*(OMR|ر\.ع\.?)?/gi," ");
   let amount=null;
@@ -34,18 +35,77 @@ function summarize(raw){
     /بطاقة الخصم المباشر[^.]*?في\s+(.+?)(?:\.|رصيدك|$)/,
     /^\s*[\d,]+\.\d{3}\s+(.+?)\s+لحسابكم/,
     /(رواتب)\s+لحسابكم/,
+    /credited(?:\s+with)?\s+OMR\s*[\d.,]+\s+(?:from|by)\s+(.+?)(?:\.|available balance|$)/i,
+    /(?:تحويل وارد|استلمت|تم إيداع|تم ايداع)[^.]*?من\s+(.+?)(?:\.|في حسابك|رصيدك|$)/,
+    /(?:لدى|عند)\s+(.+?)(?:\.|رصيدك|الرصيد|$)/,
+    /\bat\s+([A-Za-z][A-Za-z0-9 &.\-]{2,40}?)(?:\.|available balance|balance|$)/i,
   ];
   for(const p of pats){const mm=t.match(p);if(mm&&mm[1]){name=mm[1].trim();break}}
-  name=name.replace(/\b(OM|OMBMCT)[A-Z0-9]*\b/gi,"").replace(/[\d]{6,}/g,"").replace(/\s{2,}/g," ").replace(/[.\s]+$/,"").slice(0,60).trim();
+  name=name.replace(/\bOM\d[A-Z0-9]*\b/gi,"").replace(/\bOMBMCT\b/gi,"").replace(/[\d]{6,}/g,"").replace(/\s{2,}/g," ").replace(/[.\s]+$/,"").slice(0,60).trim();
   if(/^(account|حسابك|حسابكم)$/i.test(name))name="";
-  return {income,amount,name};
+  return {income,amount,name,typeKnown};
 }
-function pushPayload(text){
+
+/* ---------- تجاهل الرسائل غير البنكية + التصنيف التلقائي الواثق (نفس قواعد التطبيق) ---------- */
+function isBankNoise(raw){
+  const t=" "+String(raw||"").replace(/[٠-٩]/g,d=>"٠١٢٣٤٥٦٧٨٩".indexOf(d)).replace(/ـ/g,"").replace(/\s+/g," ").trim()+" ";
+  const hasAmount=/(?:OMR|ر\.?\s?ع\.?|ريال)\s*[\d,.]+|[\d,]+(?:\.\d{1,3})?\s*-?\s*(?:OMR|ر\.?\s?ع)/i.test(t)||/^\s*[\d,]+\.\d{3}\s+.+?\s+لحسابكم/.test(t);
+  const strongMove=/تم خصم|خصم مبلغ|تم إيداع|تم ايداع|لحسابكم|رواتب|راتب|debited|credited|\bsent\b|\breceived\b|transferred|paid OMR|deposit/i.test(t);
+  if(hasAmount&&strongMove)return false;
+  const promo=/عرض خاص|عروض|تخفيض|احصل على|استمتع|لفترة محدودة|اشترك الآن|اشترك الان|صيانة|توقف الخدمة|انقطاع الخدمة|maintenance|service interruption|اكتتاب|طرح عام|IPO|كل عام وأنتم|عيد مبارك|رمضان كريم|تهنئة|رمز التحقق|رمز الدخول|OTP|one[- ]time (?:code|password)|verification code|أخبار|نشرة/i.test(t);
+  if(promo)return true;
+  const weakMove=/خصم|شراء|سحب|إيداع|ايداع|cashback|purchase|salary|تحويل وارد|استلمت/i.test(t);
+  if(hasAmount&&weakMove)return false;
+  return true;
+}
+const HINTS=[["مواصلات",["SHELL","OMAN OIL","AL MAHA","ORPIC","PETROL","FUEL","STATION","UBER","CAREEM","TAXI","بنزين","محطة","تاكسي","وقود"]],
+["بقالة",["CARREFOUR","LULU","SPAR","NESTO","HYPERMARKET","SUPERMARKET","MARKET","كارفور","لولو","سلطان","سوبرماركت","بقالة","نستو"]],
+["مطاعم ومقاهي",["CAFE","RESTAURANT","COFFEE","GRILL","BAKERY","KITCHEN","مطعم","كافيه","قهوة"]],
+["فواتير",["OMANTEL","OOREDOO","VODAFONE","AWASR","ELECTRICITY","MAJAN","MAZOON","TANWEER","WATER","عمانتل","أوريدو","كهرباء","مياه"]],
+["صحة",["PHARMACY","HOSPITAL","CLINIC","صيدلية","مستشفى"]],
+["تسوق",["MALL","STORE","SHOP","مول","متجر"]],
+["ترفيه",["CINEMA","VOX","سينما"]]];
+const normMerchant=s=>String(s||"").toUpperCase().replace(/[^\p{L}\p{N} ]/gu," ").replace(/\s+/g," ").trim();
+const DEFAULT_CATS=["بقالة","مواصلات","سكن","ترفيه","فواتير","مطاعم ومقاهي","أخرى"];
+function classifyBank(sum,text,cfg){
+  const names=(cfg&&cfg.categories&&cfg.categories.length)?cfg.categories:DEFAULT_CATS;
+  const learned=(cfg&&cfg.learned)||{};
+  const has=c=>names.includes(c);
+  const merchant=(sum.name||"").trim();
+  const t=" "+String(text||"").replace(/ـ/g,"")+" ";
+  const review=reason=>({auto:false,category:sum.income?"دخل":"أخرى",note:merchant,reason});
+  if(!sum.amount||!(sum.amount>0))return review("المبلغ غير واضح");
+  if(!sum.typeKnown)return review("نوع الحركة غير واضح");
+  if(sum.income){
+    if(/رواتب|راتب|salary/i.test(merchant+" "+t))return{auto:true,category:"دخل",note:merchant||"رواتب",reason:"راتب"};
+    if(/cashback|كاش ?باك/i.test(merchant+" "+t))return{auto:true,category:"دخل",note:merchant||"كاش باك",reason:"كاش باك"};
+    if(merchant.length>=3&&!/\d{4,}/.test(merchant))return{auto:true,category:"دخل",note:merchant,reason:"تحويل وارد من جهة واضحة"};
+    return review("مصدر الدخل غير واضح");
+  }
+  if(/MIN BAL CHRG|\bCHRG\b|\bCHARGE\b|\bFEE\b|رسوم|عمولة/i.test(merchant+" "+t)){
+    const cat=["رسوم","رسوم بنكية","بنك","فواتير","أخرى"].find(has);
+    if(cat)return{auto:true,category:cat,note:merchant||"رسوم بنكية",reason:"رسوم بنكية"};
+    return review("لا تصنيف مناسب للرسوم");
+  }
+  if(!merchant)return review("الجهة غير واضحة");
+  const learnedCat=learned[normMerchant(merchant)];
+  if(learnedCat&&has(learnedCat))return{auto:true,category:learnedCat,note:merchant,reason:"صنّفتها بنفسك من قبل"};
+  const up=merchant.toUpperCase();
+  for(const[c,ks]of HINTS){
+    if(ks.some(k=>up.includes(k.toUpperCase()))){
+      if(has(c))return{auto:true,category:c,note:merchant,reason:"جهة معروفة"};
+      return review("لا تصنيف «"+c+"» عندك بعد");
+    }
+  }
+  return review("جهة غير معروفة");
+}
+function pushPayload(text,decision){
   const s=summarize(text);
   const title=s.income?"مصروفي: إيداع جديد":"مصروفي: خصم جديد";
   const amt=s.amount!=null?s.amount.toFixed(3)+" ر.ع":"عملية جديدة";
-  const body=amt+(s.name?" · "+s.name:"")+" — بانتظار مراجعتك";
-  return {title,body,url:"./?review=1",tag:"masroufi-bank-"+Date.now()};
+  const filed=decision&&decision.auto;
+  const body=amt+(s.name?" · "+s.name:"")+(filed?" — سُجّلت تلقائيًا في «"+decision.category+"»":" — بانتظار مراجعتك");
+  return {title,body,url:filed?"./":"./?review=1",tag:"masroufi-bank-"+Date.now()};
 }
 
 /* ---------- Web Push (RFC 8291 aes128gcm + VAPID) ---------- */
@@ -122,11 +182,11 @@ async function notifyAll(env,subKey,payloadObj){
 export default{async fetch(req,env,ctx){
   const url=new URL(req.url);
   if(req.method==="OPTIONS")return new Response(null,{headers:corsHeaders(req)});
-  if(url.pathname==="/health")return json(req,{ok:true,service:"masroufi-bank",push:true});
+  if(url.pathname==="/health")return json(req,{ok:true,service:"masroufi-bank",push:true,autoClassify:true,noiseFilter:true});
   const key=url.searchParams.get("key")||"";
   if(key.length<32)return json(req,{error:"unauthorized"},401);
   const id=await sha(key);
-  const box="box:"+id, subKey="sub:"+id, seenKey="seen:"+id;
+  const box="box:"+id, subKey="sub:"+id, seenKey="seen:"+id, cfgKey="cfg:"+id, ignKey="ignored:"+id;
   if(url.pathname==="/subscribe"&&req.method==="POST"){
     let body={};try{body=await req.json()}catch(e){}
     const sub=body.subscription;
@@ -146,20 +206,37 @@ export default{async fetch(req,env,ctx){
     const sent=await notifyAll(env,subKey,{title:"مصروفي: إشعار تجريبي",body:"الإشعارات تعمل ✅ سيصلك تنبيه عند كل خصم أو إيداع جديد.",url:"./?review=1",tag:"masroufi-test"});
     return json(req,{ok:true,sent});
   }
+  if(url.pathname==="/config"&&req.method==="POST"){
+    let body={};try{body=await req.json()}catch(e){}
+    const cfg={auto:body.auto!==false,
+      categories:Array.isArray(body.categories)?body.categories.filter(x=>typeof x==="string").slice(0,60):DEFAULT_CATS,
+      learned:(body.learned&&typeof body.learned==="object")?Object.fromEntries(Object.entries(body.learned).filter(([k,v])=>typeof k==="string"&&typeof v==="string").slice(0,300)):{}};
+    await env.INBOX.put(cfgKey,JSON.stringify(cfg));
+    return json(req,{ok:true});
+  }
   if(url.pathname==="/inbox"&&req.method==="POST"){
     let body={};try{body=await req.json()}catch(e){}
     const text=String(body.text||body.message||"").trim().slice(0,2000);
     if(!text)return json(req,{error:"empty"},400);
+    if(isBankNoise(text)){
+      // إعلان/صيانة/اكتتاب/رمز دخول: تجاهل كلي بلا تخزين محتوى ولا إشعار (عدّاد إجمالي فقط)
+      const n=parseInt(await env.INBOX.get(ignKey)||"0",10)+1;
+      await env.INBOX.put(ignKey,String(n));
+      return json(req,{ok:true,ignored:true});
+    }
     const items=JSON.parse(await env.INBOX.get(box)||"[]");
     const h=await sha(text.toLowerCase());
     const seen=JSON.parse(await env.INBOX.get(seenKey)||"[]");
     if(items.some(i=>i.hash===h)||seen.includes(h))return json(req,{ok:true,duplicate:true});
-    items.push({id:Date.now()+"-"+h.slice(0,8),hash:h,text,at:new Date().toISOString()});
+    const cfg=JSON.parse(await env.INBOX.get(cfgKey)||"null");
+    const decision=classifyBank(summarize(text),text,cfg);
+    if(cfg&&cfg.auto===false)decision.auto=false;
+    items.push({id:Date.now()+"-"+h.slice(0,8),hash:h,text,at:new Date().toISOString(),decision});
     await env.INBOX.put(box,JSON.stringify(items.slice(-50)),{expirationTtl:60*60*24*30});
     seen.push(h);
     await env.INBOX.put(seenKey,JSON.stringify(seen.slice(-200)),{expirationTtl:60*60*24*90});
     // إشعار فوري للعملية الجديدة فقط (المكرر لا يُشعِر)
-    ctx.waitUntil(notifyAll(env,subKey,pushPayload(text)).catch(()=>{}));
+    ctx.waitUntil(notifyAll(env,subKey,pushPayload(text,decision)).catch(()=>{}));
     return json(req,{ok:true,queued:items.length});
   }
   if(url.pathname==="/inbox"&&req.method==="GET"){

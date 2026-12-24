@@ -1,5 +1,5 @@
-const CACHE = "masroufi-v20261224-7";
-const SHELL = ["./", "index.html", "app.css?v=20261224-7", "app.js?v=20261224-7", "manifest.webmanifest?v=20261224-7", "icon-180.png?v=20261224-7", "icon-192.png?v=20261224-7", "icon-512.png?v=20261224-7", "icon-maskable-512.png?v=20261224-7", "favicon-64.png?v=20261224-7", "icon-symbol-512.png?v=20261224-7"];
+const CACHE = "masroufi-v20261224-8";
+const SHELL = ["./", "index.html", "app.css?v=20261224-8", "app.js?v=20261224-8", "manifest.webmanifest?v=20261224-8", "icon-180.png?v=20261224-8", "icon-192.png?v=20261224-8", "icon-512.png?v=20261224-8", "icon-maskable-512.png?v=20261224-8", "favicon-64.png?v=20261224-8", "icon-symbol-512.png?v=20261224-8"];
 self.addEventListener("install", e => {
   e.waitUntil(caches.open(CACHE).then(c => c.addAll(SHELL)).then(() => self.skipWaiting()));
 });
@@ -24,8 +24,8 @@ self.addEventListener("push", e => {
   const title = d.title || "مصروفي: عملية بنكية جديدة";
   e.waitUntil(self.registration.showNotification(title, {
     body: d.body || "وصلت عملية جديدة بانتظار مراجعتك",
-    icon: "icon-192.png?v=20261224-7",
-    badge: "icon-192.png?v=20261224-7",
+    icon: "icon-192.png?v=20261224-8",
+    badge: "icon-192.png?v=20261224-8",
     dir: "rtl",
     lang: "ar",
     tag: d.tag || "masroufi-bank",

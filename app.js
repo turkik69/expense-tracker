@@ -2,7 +2,7 @@
 const SB_URL="https://vpsoxbvafsmbphuszxnt.supabase.co";
 const SB_KEY="sb_publishable_MPCLUT72GUEjpXeV91x0Ow_rPvBAIwT";
 const WORKER="https://masroufi-bank.turki-k69.workers.dev";
-const VERSION="20261224-7";
+const VERSION="20261224-8";
 const VAPID_PUBLIC="BGsPMFMtajwctzBI3wVw8QYs5CYjWfRlSvvNnhDvV9P9KYs0alsWf_HE1CiSIBCIk3OWd07jQOf73M1S0yVz8YA";
 const $=s=>document.querySelector(s);
 const esc=s=>String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
@@ -86,6 +86,9 @@ let session=null,userId=null,username="";
 let txs=[],cats=[],presets=[],archives=[],monthlyBudget=0,periodStart=null;
 let screen="home",filterCat="الكل",filterType="الكل",searchQ="";
 let pending=JSON.parse(localStorage.getItem("masroufi_pending")||"[]");
+let autoIds=JSON.parse(localStorage.getItem("masroufi_auto_ids")||"[]");
+const saveAutoIds=()=>localStorage.setItem("masroufi_auto_ids",JSON.stringify(autoIds.slice(-300)));
+const autoClassifyOn=()=>localStorage.getItem("masroufi_auto_classify")!=="0";
 let seenHashes=JSON.parse(localStorage.getItem("masroufi_seen")||"[]");
 const savePending=()=>{localStorage.setItem("masroufi_pending",JSON.stringify(pending));localStorage.setItem("masroufi_seen",JSON.stringify(seenHashes.slice(-400)))};
 
@@ -151,7 +154,7 @@ async function enterRecovery(){
 function renderRecovery(){
   $("#bottomNav").hidden=true;
   const name=session?.user?.user_metadata?.username||"";
-  $("#app").innerHTML=`<div class="auth"><div class="auth-hero"><img class="brand-mark" src="icon-symbol-512.png?v=20261224-7" alt="مصروفي"><h1>مصروفي</h1><p>استعادة كلمة المرور</p></div>
+  $("#app").innerHTML=`<div class="auth"><div class="auth-hero"><img class="brand-mark" src="icon-symbol-512.png?v=20261224-8" alt="مصروفي"><h1>مصروفي</h1><p>استعادة كلمة المرور</p></div>
   <div class="card">
   <p style="line-height:1.9;font-weight:600;color:var(--muted)">${name?`أهلًا <b>${esc(name)}</b>، `:""}ضع كلمة مرور جديدة من اختيارك، وبعد حفظها تدخل حسابك مباشرة وبياناتك كما هي.</p>
   <label>كلمة المرور الجديدة</label><input id="recPass" type="password" autocomplete="new-password" placeholder="٦ أحرف على الأقل">
@@ -226,14 +229,78 @@ function totals(list){let e=0,i=0;for(const t of list)t.type==="income"?i+=+t.am
 function catTotals(list){const m={};for(const t of list)if(t.type!=="income")m[t.category]=(m[t.category]||0)+ +t.amount;return Object.entries(m).map(([name,total])=>({name,total})).sort((a,b)=>b.total-a.total)}
 
 /* ---------- تحليل رسائل البنك ---------- */
-const HINTS=[["مواصلات",["SHELL","OMAN OIL","AL MAHA","PETROL","FUEL","STATION","UBER","CAREEM","TAXI","بنزين","محطة","تاكسي"]],
-["بقالة",["CARREFOUR","LULU","SPAR","MARKET","SUPERMARKET","كارفور","لولو","سلطان","سوبرماركت","بقالة"]],
+const HINTS=[["مواصلات",["SHELL","OMAN OIL","AL MAHA","ORPIC","PETROL","FUEL","STATION","UBER","CAREEM","TAXI","بنزين","محطة","تاكسي","وقود"]],
+["بقالة",["CARREFOUR","LULU","SPAR","NESTO","HYPERMARKET","SUPERMARKET","MARKET","كارفور","لولو","سلطان","سوبرماركت","بقالة","نستو"]],
 ["مطاعم ومقاهي",["CAFE","RESTAURANT","COFFEE","GRILL","BAKERY","KITCHEN","مطعم","كافيه","قهوة"]],
-["فواتير",["OMANTEL","OOREDOO","ELECTRICITY","WATER","عمانتل","أوريدو","كهرباء"]],
+["فواتير",["OMANTEL","OOREDOO","VODAFONE","AWASR","ELECTRICITY","MAJAN","MAZOON","TANWEER","WATER","عمانتل","أوريدو","كهرباء","مياه"]],
 ["صحة",["PHARMACY","HOSPITAL","CLINIC","صيدلية","مستشفى"]],
 ["تسوق",["MALL","STORE","SHOP","مول","متجر"]],
 ["ترفيه",["CINEMA","VOX","سينما"]]];
 function guessCat(text){const up=(text||"").toUpperCase();for(const[c,ks]of HINTS)if(ks.some(k=>up.includes(k.toUpperCase()))&&cats.some(x=>x.name===c))return c;return cats.find(x=>x.name==="أخرى")?.name||cats[0]?.name||"أخرى"}
+
+/* ---------- التصنيف التلقائي الواثق + تجاهل الرسائل غير البنكية ---------- */
+// رسالة ليست عملية: إعلان/خبر/صيانة/اكتتاب/تهنئة/رمز دخول -> تُتجاهل كليًا بلا تسجيل ولا إشعار.
+// العملية الحقيقية (مبلغ + حركة خصم/إيداع صريحة) تمر دائمًا ولو فيها ذيل ترويجي.
+function isBankNoise(text){
+  const t=" "+String(text||"").replace(/[٠-٩]/g,d=>"٠١٢٣٤٥٦٧٨٩".indexOf(d)).replace(/ـ/g,"").replace(/\s+/g," ").trim()+" ";
+  const hasAmount=/(?:OMR|ر\.?\s?ع\.?|ريال)\s*[\d,.]+|[\d,]+(?:\.\d{1,3})?\s*-?\s*(?:OMR|ر\.?\s?ع)/i.test(t)||/^\s*[\d,]+\.\d{3}\s+.+?\s+لحسابكم/.test(t);
+  const strongMove=/تم خصم|خصم مبلغ|تم إيداع|تم ايداع|لحسابكم|رواتب|راتب|debited|credited|\bsent\b|\breceived\b|transferred|paid OMR|deposit/i.test(t);
+  if(hasAmount&&strongMove)return false;
+  const promo=/عرض خاص|عروض|تخفيض|احصل على|استمتع|لفترة محدودة|اشترك الآن|اشترك الان|صيانة|توقف الخدمة|انقطاع الخدمة|maintenance|service interruption|اكتتاب|طرح عام|IPO|كل عام وأنتم|عيد مبارك|رمضان كريم|تهنئة|رمز التحقق|رمز الدخول|OTP|one[- ]time (?:code|password)|verification code|أخبار|نشرة/i.test(t);
+  if(promo)return true;
+  const weakMove=/خصم|شراء|سحب|إيداع|ايداع|cashback|purchase|salary|تحويل وارد|استلمت/i.test(t);
+  if(hasAmount&&weakMove)return false;
+  return true; // لا مبلغ حركة واضح -> ليست عملية
+}
+const normMerchant=s=>String(s||"").toUpperCase().replace(/[^\p{L}\p{N} ]/gu," ").replace(/\s+/g," ").trim();
+function learnedMap(){
+  const map={},conflict=new Set();
+  const add=(note,cat)=>{const k=normMerchant(note);if(!k||!cat||cat==="أخرى"||!cats.some(c=>c.name===cat))return;
+    if(map[k]&&map[k]!==cat)conflict.add(k);else map[k]=cat};
+  for(const t of txs)if(t.type!=="income")add(t.note,t.category);
+  for(const pr of presets)add(pr.label,pr.category);
+  for(const k of conflict)delete map[k];
+  return map;
+}
+// يُعيد {auto,category,note,reason}: auto فقط عند ثقة عالية، وإلا تبقى العملية بانتظار المراجعة
+function classifyBank(p,text,catNames,learned){
+  const names=catNames||cats.map(c=>c.name);
+  const has=c=>names.includes(c);
+  const merchant=(p.merchant||"").trim();
+  const t=" "+String(text||"").replace(/ـ/g,"")+" ";
+  const review=reason=>({auto:false,category:p.category,note:merchant,reason});
+  if(!p.amount||!(p.amount>0))return review("المبلغ غير واضح");
+  if(!p.typeKnown)return review("نوع الحركة غير واضح");
+  if(p.type==="income"){
+    if(/رواتب|راتب|salary/i.test(merchant+" "+t))return{auto:true,category:"دخل",note:merchant||"رواتب",reason:"راتب"};
+    if(/cashback|كاش ?باك/i.test(merchant+" "+t))return{auto:true,category:"دخل",note:merchant||"كاش باك",reason:"كاش باك"};
+    if(merchant.length>=3&&!/\d{4,}/.test(merchant))return{auto:true,category:"دخل",note:merchant,reason:"تحويل وارد من جهة واضحة"};
+    return review("مصدر الدخل غير واضح");
+  }
+  // مصروف
+  if(/MIN BAL CHRG|\bCHRG\b|\bCHARGE\b|\bFEE\b|رسوم|عمولة/i.test(merchant+" "+t)){
+    const cat=["رسوم","رسوم بنكية","بنك","فواتير","أخرى"].find(has);
+    if(cat)return{auto:true,category:cat,note:merchant||"رسوم بنكية",reason:"رسوم بنكية"};
+    return review("لا تصنيف مناسب للرسوم");
+  }
+  if(!merchant)return review("الجهة غير واضحة");
+  const learnedCat=(learned||{})[normMerchant(merchant)];
+  if(learnedCat&&has(learnedCat))return{auto:true,category:learnedCat,note:merchant,reason:"صنّفتها بنفسك من قبل"};
+  const up=merchant.toUpperCase();
+  for(const[c,ks]of HINTS){
+    if(ks.some(k=>up.includes(k.toUpperCase()))){
+      if(has(c))return{auto:true,category:c,note:merchant,reason:"جهة معروفة"};
+      return review("لا تصنيف «"+c+"» عندك بعد");
+    }
+  }
+  return review("جهة غير معروفة");
+}
+async function syncBankConfig(){
+  try{
+    await fetch(WORKER+"/config?key="+encodeURIComponent(bankSecret()),{method:"POST",headers:{"Content-Type":"application/json"},
+      body:JSON.stringify({auto:autoClassifyOn(),categories:cats.map(c=>c.name),learned:learnedMap()})});
+  }catch(e){}
+}
 function parseBank(text){
   const normDigits=s=>s.replace(/[٠-٩]/g,d=>"٠١٢٣٤٥٦٧٨٩".indexOf(d)).replace(/٫/g,".").replace(/٬/g,",");
   const t=" "+normDigits(text).replace(/ـ/g,"").replace(/\s+/g," ").trim()+" ";
@@ -285,26 +352,35 @@ function parseBank(text){
     .replace(/\s+في\s+(?:حسابك|حسابكم|حسابي).*$/,"").replace(/\s+في\s+\d.*$/,"").trim();
   const expense=/\bsent\b|\bdebited?\b|\bpurchase\b|خصم|شراء|سحب|حوّلت|حولت|أرسلت|ارسلت/i.test(t);
   const income=!expense&&/إيداع|ايداع|راتب|رواتب|لحسابكم|cashback|credited|deposit|salary|تحويل وارد|أُضيف|اضيف|\breceived\b|استلمت|وارد/i.test(t);
-  return{amount,merchant,date,balance,type:income?"income":"expense",category:income?"دخل":guessCat(merchant+" "+t)};
+  return{amount,merchant,date,balance,type:income?"income":"expense",typeKnown:expense||income,category:income?"دخل":guessCat(merchant+" "+t)};
 }
 async function hashText(s){try{const b=await crypto.subtle.digest("SHA-256",new TextEncoder().encode(s.trim().toLowerCase()));return[...new Uint8Array(b)].map(x=>x.toString(16).padStart(2,"0")).join("")}catch(e){let h=0;for(const c of s)h=((h<<5)-h+c.charCodeAt(0))|0;return"h"+h}}
-async function addPendingFromText(text,source){
+async function addPendingFromText(text,source,decision){
+  if(isBankNoise(text))return"ignored";
   const h=await hashText(text);
   if(seenHashes.includes(h)||pending.some(p=>p.hash===h))return"dup";
   const p=parseBank(text);
-  pending.unshift({id:Date.now()+"-"+Math.random().toString(36).slice(2,7),hash:h,raw:text.trim(),source,...p});
+  const cls=decision&&typeof decision.auto==="boolean"?decision:classifyBank(p,text);
+  if(autoClassifyOn()&&cls.auto&&session){
+    const row={type:p.type,amount:p.amount,category:p.type==="income"?"دخل":cls.category,note:cls.note||p.merchant||"",date:p.date,user_id:userId};
+    const data=await sb("/rest/v1/transactions",{method:"POST",headers:{Prefer:"return=representation"},body:JSON.stringify(row)});
+    if(data&&data[0]){txs.unshift(data[0]);autoIds.push(String(data[0].id));saveAutoIds()}
+    seenHashes.push(h);savePending();
+    return{status:"filed",category:row.category};
+  }
+  pending.unshift({id:Date.now()+"-"+Math.random().toString(36).slice(2,7),hash:h,raw:text.trim(),source,...p,category:cls.category||p.category});
   savePending();return"ok";
 }
 
 /* ---------- العرض ---------- */
 function topBar(title,sub){
-  return `<div class="topbar"><div class="brand"><img class="brand-mark" src="icon-symbol-512.png?v=20261224-7" alt="مصروفي"><div><h1>${esc(title)}</h1><small>${esc(sub||"")}</small></div></div>
+  return `<div class="topbar"><div class="brand"><img class="brand-mark" src="icon-symbol-512.png?v=20261224-8" alt="مصروفي"><div><h1>${esc(title)}</h1><small>${esc(sub||"")}</small></div></div>
   <button class="icon-btn" data-act="review" aria-label="بانتظار المراجعة" style="color:var(--deep)">${icon("bell")}${pending.length?`<span class="badge">${pending.length}</span>`:""}</button></div>`;
 }
 function txRow(t){
   const inc=t.type==="income";
   return `<button class="tx" data-act="editTx" data-id="${t.id}">${tile(inc?"دخل":t.category,1)}
-  <span class="tx-main"><b>${esc(t.note||t.category)}</b><small>${esc(t.category)} · ${fmtDate(t.date)}</small></span>
+  <span class="tx-main"><b>${esc(t.note||t.category)}</b><small>${esc(t.category)} · ${fmtDate(t.date)}${autoIds.includes(String(t.id))?' · <span class="auto-pill">صُنّفت تلقائيًا</span>':""}</small></span>
   <span class="tx-amt ${inc?"amt-inc":"amt-exp"}">${inc?"+":"−"}${fmt(t.amount)} <small>ر.ع</small></span></button>`;
 }
 function render(){
@@ -461,17 +537,19 @@ function renderSettings(){
   const url=WORKER+"/inbox?key="+bankSecret();
   $("#app").innerHTML=`<div class="screen">${topBar("الإعدادات",username)}
   <div class="card"><div class="section-head" style="margin-top:0"><h2>رسائل البنك التلقائية</h2></div>
-  <p style="line-height:1.9;font-weight:600;color:var(--muted)">آيفون يمنع قراءة رسائل SMS من التطبيقات، فالحل أتمتة «الاختصارات» مرة واحدة: عند وصول رسالة من بنكك ترسلها لمصروفي فيسجلها بانتظار مراجعتك.</p>
+  <p style="line-height:1.9;font-weight:600;color:var(--muted)">آيفون يمنع قراءة رسائل SMS من التطبيقات، فالحل أتمتة «الاختصارات» مرة واحدة: عند وصول رسالة من بنكك ترسلها لمصروفي فيسجل الواضحة في مكانها الصحيح ويترك المبهمة بانتظار مراجعتك، ويتجاهل الإعلانات والتنبيهات.</p>
   <ol class="steps">
   <li>افتح تطبيق <b>الاختصارات</b> ← تبويب <b>الأتمتة</b> ← <b>+</b> ← <b>رسالة</b>.</li>
   <li>في «المرسل» اختر اسم/رقم بنكك، وفعّل <b>تشغيل فورًا</b> دون سؤال.</li>
   <li>أضف إجراء <b>إحضار محتويات الرابط</b> والصق الرابط السري أسفل.</li>
   <li>غيّر الطريقة إلى <b>POST</b>، وفي «نص الطلب» اختر <b>JSON</b>، أضف حقلًا اسمه <b>text</b> وقيمته متغير <b>رسالة</b> ثم اختر <b>المحتوى</b>.</li>
-  <li>احفظ. كل خصم جديد سيصلك هنا في «بانتظار المراجعة».</li></ol>
+  <li>احفظ. العملية الواضحة تُسجَّل تلقائيًا في تصنيفها، والمبهمة تصلك هنا في «بانتظار المراجعة».</li></ol>
   <label>رابطك السري الخاص (لا تشاركه)</label>
   <div class="copy-row"><input id="bankUrl" readonly value="${esc(url)}"><button data-act="copyBank">نسخ</button></div>
   <button class="ghost" data-act="checkInbox">فحص الرسائل الواصلة الآن</button>
-  <button class="ghost" data-act="paste">لصق رسالة بنك يدويًا</button></div>
+  <button class="ghost" data-act="paste">لصق رسالة بنك يدويًا</button>
+  <div class="row-between" style="margin-top:14px"><span><b>التصنيف التلقائي</b><br><small style="color:var(--muted);font-weight:700">العملية الواضحة (راتب، كاش باك، رسوم، جهة معروفة أو صنّفتها من قبل، تحويل من شخص) تُسجَّل في مكانها الصحيح وتُعلَّم «صُنّفت تلقائيًا»؛ والمبهمة تبقى بانتظار مراجعتك. رسائل الإعلانات والصيانة والاكتتاب تُتجاهل كليًا.</small></span>
+  <button class="ghost" data-act="toggleAuto" style="width:auto;flex:none">${autoClassifyOn()?"مفعّل ✅":"موقوف"}</button></div></div>
   <div class="card"><div class="section-head" style="margin-top:0"><h2>إشعارات العمليات البنكية</h2></div>
   <p style="line-height:1.9;font-weight:600;color:var(--muted)">فعّلها ليصلك إشعار فوري على هاتفك عند وصول خصم أو إيداع جديد من بنوكك، دون فتح التطبيق. تعمل من أيقونة «مصروفي» المثبتة على الشاشة الرئيسية.</p>
   <div id="pushStatus" class="info">جارٍ فحص حالة الإشعارات…</div>
@@ -493,7 +571,7 @@ function renderSettings(){
 }
 function renderConfirmEmail(email){
   $("#bottomNav").hidden=true;
-  $("#app").innerHTML=`<div class="auth"><div class="auth-hero"><img class="brand-mark" src="icon-symbol-512.png?v=20261224-7" alt="مصروفي"><h1>مصروفي</h1><p>تأكيد البريد الإلكتروني</p></div>
+  $("#app").innerHTML=`<div class="auth"><div class="auth-hero"><img class="brand-mark" src="icon-symbol-512.png?v=20261224-8" alt="مصروفي"><h1>مصروفي</h1><p>تأكيد البريد الإلكتروني</p></div>
   <div class="card">
   <div class="info" style="line-height:1.9;text-align:start">أرسلنا رابط التأكيد إلى بريدك <b dir="ltr">${esc(email)}</b>، افتحه ثم سجّل دخولك. إن لم تجد الرسالة ابحث في «البريد غير المرغوب».</div>
   <div id="confirmMsg"></div>
@@ -514,7 +592,7 @@ function renderConfirmEmail(email){
   };
 }
 function renderAuth(){
-  $("#app").innerHTML=`<div class="auth"><div class="auth-hero"><img class="brand-mark" src="icon-symbol-512.png?v=20261224-7" alt="مصروفي"><h1>مصروفي</h1><p>مصروفاتك مرتبة، ورسائل بنكك تُسجَّل عنك</p></div>
+  $("#app").innerHTML=`<div class="auth"><div class="auth-hero"><img class="brand-mark" src="icon-symbol-512.png?v=20261224-8" alt="مصروفي"><h1>مصروفي</h1><p>مصروفاتك مرتبة، ورسائل بنكك تُسجَّل عنك</p></div>
   <div class="card"><div class="seg"><button id="tabLogin" class="on-inc">تسجيل الدخول</button><button id="tabSignup">حساب جديد</button></div>
   <label id="authUserLabel">اسم المستخدم أو البريد الإلكتروني</label><input id="authUser" autocomplete="username" placeholder="اسمك أو بريدك">
   <div id="emailRow" hidden><label>البريد الإلكتروني</label><input id="authEmail" type="email" autocomplete="email" inputmode="email" dir="ltr" style="text-align:left" placeholder="name@example.com">
@@ -588,9 +666,9 @@ function openSheet(html){$("#sheetRoot").innerHTML=`<div class="sheet-back" data
 function closeSheet(){$("#sheetRoot").innerHTML=""}
 function catOptions(sel){return cats.map(c=>`<option ${c.name===sel?"selected":""}>${esc(c.name)}</option>`).join("")}
 function openPaste(){
-  openSheet(`<h2>لصق رسالة البنك</h2><p class="hint">الصق نص رسالة الخصم كما وصلتك، ونستخرج المبلغ والجهة والتاريخ والرصيد، ثم تراجعها قبل الاعتماد.</p>
+  openSheet(`<h2>لصق رسالة البنك</h2><p class="hint">الصق نص رسالة البنك كما وصلتك: الواضحة تُسجَّل في تصنيفها الصحيح، والمبهمة تنتظر مراجعتك، والإعلانية تُتجاهل.</p>
   <textarea id="smsText" rows="5" placeholder="مثال: تم خصم OMR 12.500 لدى LULU HYPERMARKET بتاريخ 2026-12-23. الرصيد OMR 340.200"></textarea>
-  <button class="primary" data-act="parsePaste">استخراج وتسجيل بانتظار المراجعة</button>`);
+  <button class="primary" data-act="parsePaste">استخراج وتسجيل</button>`);
   setTimeout(()=>$("#smsText")?.focus(),80);
 }
 function openReview(){
@@ -629,10 +707,11 @@ async function checkInbox(announce=true){
   try{
     const r=await fetch(WORKER+"/inbox?key="+encodeURIComponent(bankSecret()));
     if(!r.ok)throw new Error("inbox");
-    const d=await r.json();let added=0;
-    for(const item of d.items||[]){if(await addPendingFromText(item.text,"shortcut")==="ok")added++}
+    const d=await r.json();let added=0,filed=0;
+    for(const item of d.items||[]){const res=await addPendingFromText(item.text,"shortcut",item.decision);
+      if(res==="ok")added++;else if(res&&res.status==="filed")filed++}
     if((d.items||[]).length)await fetch(WORKER+"/ack?key="+encodeURIComponent(bankSecret()),{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({ids:(d.items||[]).map(i=>i.id)})});
-    if(added){render();toast(added+" عملية جديدة من البنك بانتظار مراجعتك")}
+    if(added||filed){render();toast([filed?filed+" عملية سُجّلت تلقائيًا في تصنيفها":"",added?added+" عملية بانتظار مراجعتك":""].filter(Boolean).join("، "))}
     else if(announce)toast("لا رسائل جديدة واصلة");
     return added;
   }catch(e){if(announce)toast("تعذر فحص الرسائل، جرّب لاحقًا")}
@@ -646,11 +725,14 @@ document.addEventListener("click",async e=>{
     if(act==="nav"){screen=id;if(id==="add"){addState={type:"expense",category:cats[0]?.name,note:"",amount:"",date:today()}}render();window.scrollTo(0,0)}
     else if(act==="closeSheet"){if(e.target===el)closeSheet()}
     else if(act==="review")openReview();
+    else if(act==="toggleAuto"){localStorage.setItem("masroufi_auto_classify",autoClassifyOn()?"0":"1");await syncBankConfig();render();toast(autoClassifyOn()?"فُعّل التصنيف التلقائي":"أُوقف التصنيف التلقائي، كل عملية ستنتظر مراجعتك")}
     else if(act==="paste")openPaste();
     else if(act==="parsePaste"){
       const text=$("#smsText").value.trim();if(!text){toast("الصق نص الرسالة أولًا");return}
       const r=await addPendingFromText(text,"paste");
       if(r==="dup"){toast("هذه الرسالة مسجلة من قبل، لن تتكرر");closeSheet();render()}
+      else if(r==="ignored"){toast("هذه رسالة إعلانية أو تنبيه، تم تجاهلها");closeSheet();render()}
+      else if(r&&r.status==="filed"){toast("سُجّلت تلقائيًا في «"+r.category+"»");closeSheet();render()}
       else{openReview();render()}
     }
     else if(act==="approvePending"){
@@ -759,7 +841,7 @@ async function boot(){
   render();
   setTimeout(()=>$("#splash").classList.add("hide"),450);
   if(authNotice)toast(authNotice);
-  if(session){const wantReview=new URLSearchParams(location.search).get("review")==="1";checkInbox(false).then(()=>{if(wantReview){history.replaceState(null,"",location.pathname);openReview()}})}
+  if(session){syncBankConfig();const wantReview=new URLSearchParams(location.search).get("review")==="1";checkInbox(false).then(()=>{if(wantReview){history.replaceState(null,"",location.pathname);openReview()}})}
   if("serviceWorker"in navigator)navigator.serviceWorker.addEventListener("message",e=>{if(e.data&&e.data.type==="open-review"&&session){checkInbox(false).then(()=>openReview())}});
   if("serviceWorker"in navigator){
     navigator.serviceWorker.register("sw.js?v="+VERSION).then(reg=>{
