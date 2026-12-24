@@ -2,7 +2,7 @@
 const SB_URL="https://vpsoxbvafsmbphuszxnt.supabase.co";
 const SB_KEY="sb_publishable_MPCLUT72GUEjpXeV91x0Ow_rPvBAIwT";
 const WORKER="https://masroufi-bank.turki-k69.workers.dev";
-const VERSION="20261224-2";
+const VERSION="20261224-3";
 const $=s=>document.querySelector(s);
 const esc=s=>String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 const fmt=n=>Number(n||0).toLocaleString("ar-OM",{minimumFractionDigits:3,maximumFractionDigits:3});
@@ -235,17 +235,32 @@ const HINTS=[["مواصلات",["SHELL","OMAN OIL","AL MAHA","PETROL","FUEL","ST
 function guessCat(text){const up=(text||"").toUpperCase();for(const[c,ks]of HINTS)if(ks.some(k=>up.includes(k.toUpperCase()))&&cats.some(x=>x.name===c))return c;return cats.find(x=>x.name==="أخرى")?.name||cats[0]?.name||"أخرى"}
 function parseBank(text){
   const normDigits=s=>s.replace(/[٠-٩]/g,d=>"٠١٢٣٤٥٦٧٨٩".indexOf(d)).replace(/٫/g,".").replace(/٬/g,",");
-  const t=" "+normDigits(text).replace(/\s+/g," ").trim()+" ";
+  const t=" "+normDigits(text).replace(/ـ/g,"").replace(/\s+/g," ").trim()+" ";
+  const NUM="(?:[\\d,]+(?:\\.\\d{1,3})?|\\.\\d{1,3})";
   let m;
   let balance=null, tNoBal=t;
-  m=t.match(/(?:الرصيد(?:\s+الحالي|\s+المتاح)?|رصيدك(?:\s+الحالي|\s+المتاح)?|رصيد|available\s+balance|avl\.?\s*bal\.?|balance|bal\.?)[^\d]{0,25}?([\d,]+(?:\.\d{1,3})?)/i);
+  m=t.match(new RegExp("(?:الرصيد(?:\\s+الحالي|\\s+المتاح)?|رصيدك(?:\\s+الحالي|\\s+المتاح|\\s+الآن)?|رصيد|available\\s+balance|avl\\.?\\s*bal\\.?|balance|bal\\.?)[^\\d]{0,25}?("+NUM+")","i"));
   if(m){balance=parseFloat(m[1].replace(/,/g,""));tNoBal=t.replace(m[0]," ")}
   let amount=null;
-  const amtPats=[/(?:OMR|ر\.?\s?ع\.?|ريال(?:\s+عماني)?)\s*([\d,]+(?:\.\d{1,3})?)/i,/([\d,]+(?:\.\d{1,3})?)\s*(?:OMR|ر\.?\s?ع\.?|ريال)/i,/(?:خصم|شراء|دفع|سحب|مبلغ|debit(?:ed)?|purchase|pos|amount)[:\s]*(?:OMR|ر\.?\s?ع\.?)?\s*([\d,]+(?:\.\d{1,3})?)/i];
+  const amtPats=[
+    new RegExp("(?:OMR|ر\\.?\\s?ع\\.?|ريال(?:\\s+عماني)?)\\s*("+NUM+")-?","i"),
+    new RegExp("("+NUM+")-?\\s*(?:OMR|ر\\.?\\s?ع\\.?|ريال)","i"),
+    // عمان العربي: مبلغ أول الرسالة بلا عملة ثم الجهة ثم «لحسابكم»
+    new RegExp("^\\s*("+NUM+")\\s+.+?\\s+لحسابكم"),
+    new RegExp("(?:خصم|شراء|دفع|سحب|مبلغ|debit(?:ed)?|purchase|pos|amount)[:\\s]*(?:OMR|ر\\.?\\s?ع\\.?)?\\s*("+NUM+")-?","i")];
   for(const p of amtPats){m=tNoBal.match(p);if(m){amount=parseFloat(m[1].replace(/,/g,""));break}}
   let date=today();
-  m=t.match(/(\d{4})[-/](\d{1,2})[-/](\d{1,2})/)||t.match(/(\d{1,2})[-/](\d{1,2})[-/](\d{4})/);
-  if(m){const[a,b,c]=[m[1],m[2],m[3]];date=a.length===4?`${a}-${b.padStart(2,"0")}-${c.padStart(2,"0")}`:`${c}-${b.padStart(2,"0")}-${a.padStart(2,"0")}`}
+  const mkDate=(y,mo,d)=>{y=+y;mo=+mo;d=+d;if(mo<1||mo>12||d<1||d>31)return null;return y+"-"+String(mo).padStart(2,"0")+"-"+String(d).padStart(2,"0")};
+  m=t.match(/(\d{4})[-/](\d{1,2})[-/](\d{1,2})/);
+  if(m)date=mkDate(m[1],m[2],m[3])||date;
+  else if(m=t.match(/(\d{1,2})[-/](\d{1,2})[-/](\d{4})/))date=mkDate(m[3],m[2],m[1])||date;
+  else if(m=t.match(/(\d{1,2})[-/](\d{1,2})\s+(\d{4})/))date=mkDate(m[3],m[2],m[1])||date;
+  else if(m=t.match(/(?:في|on)\s+(\d{1,2})[-/](\d{1,2})(?![-\/\d])/i)){
+    // تاريخ بلا سنة (الوطني): سنة اليوم، وإن كان مستقبليًا بأكثر من يومين فهو من السنة الماضية
+    let y=+today().slice(0,4),cand=mkDate(y,m[2],m[1]);
+    if(cand&&cand>today()){const diff=(new Date(cand)-new Date(today()))/864e5;if(diff>2)cand=mkDate(y-1,m[2],m[1])}
+    if(cand)date=cand;
+  }
   let merchant="";
   const merPats=[
     // صيغة بنك مسقط: You have sent OMR .. to NAME from your a/c
@@ -253,13 +268,19 @@ function parseBank(text){
     // الإيداع الوارد: You have received OMR .. from NAME
     /\breceived\s+(?:OMR\s*)?[\d,]+(?:\.\d{1,3})?\s+from\s+([A-Za-z\u0621-\u064A][A-Za-z0-9\u0621-\u064A &.\-]{1,40}?)(?=\s+to\s+your|\s+in\s+your|\s+using|\.|,|$)/i,
     /(?:transferred|paid)\s+(?:OMR\s*)?[\d,]+(?:\.\d{1,3})?\s+to\s+([A-Za-z\u0621-\u064A][A-Za-z0-9\u0621-\u064A &.\-]{1,40}?)(?=\s+from|\s+using|\.|,|$)/i,
+    // صحار الدولي: as TRF/NAME/refs أو as MIN BAL CHRG
+    /\bas\s+(?:TRF\/)?([A-Za-z\u0621-\u064A][A-Za-z0-9\u0621-\u064A &.\-]{1,40}?)(?=\/|\.|,|$)/i,
+    // عمان العربي إيداع: مبلغ ثم الجهة ثم «لحسابكم»
+    /^\s*[\d,.]+\s+(.+?)\s+لحسابكم/,
+    // عمان العربي خصم بالبطاقة: ... بطاقة الخصم المباشر المنتهية بـ NNNN في MERCHANT
+    /بطاقة[^.]*?\sفي\s+([A-Za-z\u0621-\u064A][A-Za-z0-9\u0621-\u064A &.\-]{2,40}?)(?=\.|،|,|\s+رصيد|$)/,
     /(?:credited|deposited)(?:\s+with)?\s+(?:OMR\s*)?[\d,]+(?:\.\d{1,3})?(?:\s+(?:from|by)\s+([A-Za-z\u0621-\u064A][A-Za-z0-9\u0621-\u064A &.\-]{1,40}?)(?=\s+to\s+your|\s+using|\.|,|$))?/i,
     /(?:لدى|عند|at|merchant)[:\s]+([A-Za-z\u0621-\u064A][A-Za-z0-9\u0621-\u064A &.\-]{2,40}?)(?=\.|،|,|\s+(?:بتاريخ|رصيد|on|balance|ref|رقم)|$)/i,
     /(?:POS|شراء|purchase)\s+(?:OMR\s*[\d.]+\s+)?(?:at\s+)?([A-Za-z][A-Za-z0-9 &.\-]{2,40}?)(?=\.|,|\s+(?:on|balance|ref)|$)/i,
     /(?:في|من)[:\s]+([A-Za-z\u0621-\u064A][A-Za-z0-9\u0621-\u064A &.\-]{2,40}?)(?=\.|،|,|\s+(?:بتاريخ|رصيد|on|balance|ref|رقم)|$)/i];
-  for(const p of merPats){m=t.match(p);if(m&&m[1]&&!/^\d/.test(m[1].trim())){merchant=m[1].trim().replace(/\s+/g," ");break}}
+  for(const p of merPats){m=t.match(p);if(m&&m[1]){const cand=m[1].trim().replace(/\s+/g," ");if(!/^\d/.test(cand)&&!/^حساب/.test(cand)){merchant=cand;break}}}
   const expense=/\bsent\b|\bdebited?\b|\bpurchase\b|خصم|شراء|سحب|حوّلت|حولت|أرسلت|ارسلت/i.test(t);
-  const income=!expense&&/إيداع|ايداع|راتب|credited|deposit|salary|تحويل وارد|أُضيف|اضيف|\breceived\b|استلمت|وارد/i.test(t);
+  const income=!expense&&/إيداع|ايداع|راتب|رواتب|لحسابكم|cashback|credited|deposit|salary|تحويل وارد|أُضيف|اضيف|\breceived\b|استلمت|وارد/i.test(t);
   return{amount,merchant,date,balance,type:income?"income":"expense",category:income?"دخل":guessCat(merchant+" "+t)};
 }
 async function hashText(s){try{const b=await crypto.subtle.digest("SHA-256",new TextEncoder().encode(s.trim().toLowerCase()));return[...new Uint8Array(b)].map(x=>x.toString(16).padStart(2,"0")).join("")}catch(e){let h=0;for(const c of s)h=((h<<5)-h+c.charCodeAt(0))|0;return"h"+h}}
