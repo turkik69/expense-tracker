@@ -43,7 +43,18 @@ function summarize(raw){
   for(const p of pats){const mm=t.match(p);if(mm&&mm[1]){name=mm[1].trim();break}}
   name=name.replace(/\bOM\d[A-Z0-9]*\b/gi,"").replace(/\bOMBMCT\b/gi,"").replace(/[\d]{6,}/g,"").replace(/\s{2,}/g," ").replace(/[.\s]+$/,"").slice(0,60).trim();
   if(/^(account|حسابك|حسابكم)$/i.test(name))name="";
-  return {income,amount,name,typeKnown};
+  let month=null,dm;
+  const mk=(y,mo)=>{mo=+mo;return mo>=1&&mo<=12?y+"-"+String(mo).padStart(2,"0"):null};
+  if(dm=t.match(/(\d{4})[-\/](\d{1,2})[-\/]\d{1,2}/))month=mk(dm[1],dm[2]);
+  else if(dm=t.match(/\d{1,2}[-\/](\d{1,2})[-\/](\d{4})/))month=mk(dm[3],dm[1]);
+  else if(dm=t.match(/\d{1,2}[-\/](\d{1,2})\s+(\d{4})/))month=mk(dm[2],dm[1]);
+  else if(dm=t.match(/(?:في|on)\s+\d{1,2}[-\/](\d{1,2})(?![-\/\d])/i)){
+    const now=new Date(Date.now()+4*3600*1000);let y=now.getUTCFullYear();
+    if(+dm[1]===12&&now.getUTCMonth()===0)y--;
+    month=mk(y,dm[1]);
+  }
+  if(!month){const now=new Date(Date.now()+4*3600*1000);month=now.getUTCFullYear()+"-"+String(now.getUTCMonth()+1).padStart(2,"0")}
+  return {income,amount,name,typeKnown,month};
 }
 
 /* ---------- تجاهل الرسائل غير البنكية + التصنيف التلقائي الواثق (نفس قواعد التطبيق) ---------- */
@@ -98,6 +109,34 @@ function classifyBank(sum,text,cfg){
     }
   }
   return review("جهة غير معروفة");
+}
+/* ---------- تنبيهات الميزانية عند الوصول (٨٠٪ و١٠٠٪، مرة لكل حد في الشهر) ---------- */
+const fmtOMR=n=>Number(n||0).toLocaleString("ar-OM",{minimumFractionDigits:3,maximumFractionDigits:3});
+function budgetAlertPayload(a){
+  return{title:a.thr>=100?"مصروفي: تجاوزت حد «"+a.name+"»":"مصروفي: اقتربت من حد «"+a.name+"»",
+    body:"صرفت "+fmtOMR(a.spent)+" من "+fmtOMR(a.limit)+" ر.ع ("+Math.round(a.pct)+"٪)"+(a.remaining>=0?" — المتبقي "+fmtOMR(a.remaining)+" ر.ع":" — التجاوز "+fmtOMR(-a.remaining)+" ر.ع"),
+    url:"./",tag:"masroufi-budget-"+a.key};
+}
+function applyBudgetArrival(cfg,sum,decision){
+  const alerts=[];
+  if(!cfg||cfg.budgetAlerts===false||!decision||!decision.auto||sum.income||!sum.amount)return alerts;
+  if(cfg.budgetMonth!==sum.month)return alerts;
+  cfg.spent=(cfg.spent&&typeof cfg.spent==="object")?cfg.spent:{};
+  cfg.alerted=Array.isArray(cfg.alerted)?cfg.alerted:[];
+  cfg.spent[decision.category]=(+cfg.spent[decision.category]||0)+sum.amount;
+  cfg.totalSpent=(+cfg.totalSpent||0)+sum.amount;
+  const rows=[];
+  const lim=(cfg.budgets||[]).find(b=>b.name===decision.category);
+  if(lim&&+lim.limit>0)rows.push({name:decision.category,spent:cfg.spent[decision.category],limit:+lim.limit});
+  if(+cfg.monthlyBudget>0)rows.push({name:"ميزانية الشهر كاملة",spent:cfg.totalSpent,limit:+cfg.monthlyBudget});
+  for(const r of rows){
+    const pct=r.spent/r.limit*100;
+    const crossed=[80,100].filter(thr=>pct>=thr&&!cfg.alerted.includes(sum.month+"|"+r.name+"|"+thr));
+    if(!crossed.length)continue;
+    for(const thr of crossed)cfg.alerted.push(sum.month+"|"+r.name+"|"+thr);
+    alerts.push({key:sum.month+"|"+r.name+"|"+Math.max(...crossed),name:r.name,thr:Math.max(...crossed),spent:r.spent,limit:r.limit,pct,remaining:r.limit-r.spent});
+  }
+  return alerts;
 }
 function pushPayload(text,decision){
   const s=summarize(text);
@@ -179,10 +218,35 @@ async function notifyAll(env,subKey,payloadObj){
   return sent;
 }
 
-export default{async fetch(req,env,ctx){
+const MONTH_NAMES=["يناير","فبراير","مارس","أبريل","مايو","يونيو","يوليو","أغسطس","سبتمبر","أكتوبر","نوفمبر","ديسمبر"];
+export default{
+async scheduled(event,env,ctx){
+  // أول كل شهر ٠٩:٠٠ بتوقيت مسقط (المشغّل 0 5 1 * * UTC): ملخص الشهر الماضي جاهز
+  const now=new Date(Date.now()+4*3600*1000);
+  const prev=new Date(Date.UTC(now.getUTCFullYear(),now.getUTCMonth()-1,1));
+  const pk=prev.getUTCFullYear()+"-"+String(prev.getUTCMonth()+1).padStart(2,"0");
+  const label=MONTH_NAMES[prev.getUTCMonth()]+" "+prev.getUTCFullYear();
+  let cursor;
+  do{
+    const page=await env.INBOX.list({prefix:"sub:",cursor});
+    cursor=page.list_complete?undefined:page.cursor;
+    for(const k of page.keys){
+      const id=k.name.slice(4);
+      const cfg=JSON.parse(await env.INBOX.get("cfg:"+id)||"null");
+      if(cfg&&cfg.summaryPush===false)continue;
+      const sentKey="summarySent:"+id+":"+pk;
+      if(await env.INBOX.get(sentKey))continue;
+      await env.INBOX.put(sentKey,"1",{expirationTtl:60*60*24*70});
+      await notifyAll(env,k.name,{title:"مصروفي: ملخص شهرك جاهز",
+        body:"ملخص "+label+" بانتظارك: دخلك ومصروفك وأعلى تصنيفاتك مقارنة بما قبله.",
+        url:"./?summary=1",tag:"masroufi-summary-"+pk});
+    }
+  }while(cursor);
+},
+async fetch(req,env,ctx){
   const url=new URL(req.url);
   if(req.method==="OPTIONS")return new Response(null,{headers:corsHeaders(req)});
-  if(url.pathname==="/health")return json(req,{ok:true,service:"masroufi-bank",push:true,autoClassify:true,noiseFilter:true});
+  if(url.pathname==="/health")return json(req,{ok:true,service:"masroufi-bank",push:true,autoClassify:true,noiseFilter:true,budgetAlerts:true,monthlySummary:true});
   const key=url.searchParams.get("key")||"";
   if(key.length<32)return json(req,{error:"unauthorized"},401);
   const id=await sha(key);
@@ -208,11 +272,39 @@ export default{async fetch(req,env,ctx){
   }
   if(url.pathname==="/config"&&req.method==="POST"){
     let body={};try{body=await req.json()}catch(e){}
+    const old=JSON.parse(await env.INBOX.get(cfgKey)||"null");
+    const budgetMonth=/^\d{4}-\d{2}$/.test(body.budgetMonth||"")?body.budgetMonth:null;
+    const incomingAlerted=Array.isArray(body.alerted)?body.alerted.filter(x=>typeof x==="string").slice(0,200):[];
+    // لا ننسى حدًا أُنذر به من العامل ولو زامَن التطبيق قبل ترحيل العملية
+    const alerted=[...new Set([...(old&&old.budgetMonth===budgetMonth&&Array.isArray(old.alerted)?old.alerted:[]),...incomingAlerted])].slice(-200);
     const cfg={auto:body.auto!==false,
       categories:Array.isArray(body.categories)?body.categories.filter(x=>typeof x==="string").slice(0,60):DEFAULT_CATS,
-      learned:(body.learned&&typeof body.learned==="object")?Object.fromEntries(Object.entries(body.learned).filter(([k,v])=>typeof k==="string"&&typeof v==="string").slice(0,300)):{}};
+      learned:(body.learned&&typeof body.learned==="object")?Object.fromEntries(Object.entries(body.learned).filter(([k,v])=>typeof k==="string"&&typeof v==="string").slice(0,300)):{},
+      budgetAlerts:body.budgetAlerts!==false,summaryPush:body.summaryPush!==false,
+      monthlyBudget:Math.max(0,+body.monthlyBudget||0),
+      budgets:Array.isArray(body.budgets)?body.budgets.filter(b=>b&&typeof b.name==="string").slice(0,60).map(b=>({name:b.name.slice(0,60),limit:Math.max(0,+b.limit||0)})):[],
+      budgetMonth,
+      spent:(body.spent&&typeof body.spent==="object")?Object.fromEntries(Object.entries(body.spent).filter(([k,v])=>typeof k==="string"&&isFinite(+v)).slice(0,60).map(([k,v])=>[k.slice(0,60),+v])):{},
+      totalSpent:Math.max(0,+body.totalSpent||0),alerted};
     await env.INBOX.put(cfgKey,JSON.stringify(cfg));
     return json(req,{ok:true});
+  }
+  if(url.pathname==="/budget-alert"&&req.method==="POST"){
+    let body={};try{body=await req.json()}catch(e){}
+    const cfg=JSON.parse(await env.INBOX.get(cfgKey)||"null")||{};
+    cfg.alerted=Array.isArray(cfg.alerted)?cfg.alerted:[];
+    let sent=0;const fresh=[];
+    for(const a of (Array.isArray(body.alerts)?body.alerts:[]).slice(0,5)){
+      if(!a||typeof a.key!=="string"||!/^\d{4}-\d{2}\|[^|]{1,60}\|(80|100)$/.test(a.key))continue;
+      if(cfg.alerted.includes(a.key))continue;
+      cfg.alerted.push(a.key);fresh.push(a);
+    }
+    if(fresh.length){
+      await env.INBOX.put(cfgKey,JSON.stringify(cfg));
+      for(const a of fresh)sent+=await notifyAll(env,subKey,{title:String(a.title||"مصروفي: تنبيه ميزانية").slice(0,120),
+        body:String(a.body||"").slice(0,240),url:"./",tag:"masroufi-budget-"+a.key});
+    }
+    return json(req,{ok:true,alerts:fresh.length,sent});
   }
   if(url.pathname==="/inbox"&&req.method==="POST"){
     let body={};try{body=await req.json()}catch(e){}
@@ -229,15 +321,19 @@ export default{async fetch(req,env,ctx){
     const seen=JSON.parse(await env.INBOX.get(seenKey)||"[]");
     if(items.some(i=>i.hash===h)||seen.includes(h))return json(req,{ok:true,duplicate:true});
     const cfg=JSON.parse(await env.INBOX.get(cfgKey)||"null");
-    const decision=classifyBank(summarize(text),text,cfg);
+    const sum=summarize(text);
+    const decision=classifyBank(sum,text,cfg);
     if(cfg&&cfg.auto===false)decision.auto=false;
+    const budgetAlerts=applyBudgetArrival(cfg,sum,decision);
+    if(budgetAlerts.length)await env.INBOX.put(cfgKey,JSON.stringify(cfg));
     items.push({id:Date.now()+"-"+h.slice(0,8),hash:h,text,at:new Date().toISOString(),decision});
     await env.INBOX.put(box,JSON.stringify(items.slice(-50)),{expirationTtl:60*60*24*30});
     seen.push(h);
     await env.INBOX.put(seenKey,JSON.stringify(seen.slice(-200)),{expirationTtl:60*60*24*90});
     // إشعار فوري للعملية الجديدة فقط (المكرر لا يُشعِر)
-    ctx.waitUntil(notifyAll(env,subKey,pushPayload(text,decision)).catch(()=>{}));
-    return json(req,{ok:true,queued:items.length});
+    ctx.waitUntil((async()=>{await notifyAll(env,subKey,pushPayload(text,decision));
+      for(const a of budgetAlerts)await notifyAll(env,subKey,budgetAlertPayload(a))})().catch(()=>{}));
+    return json(req,{ok:true,queued:items.length,budgetAlerts:budgetAlerts.length});
   }
   if(url.pathname==="/inbox"&&req.method==="GET"){
     const items=JSON.parse(await env.INBOX.get(box)||"[]");
