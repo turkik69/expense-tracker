@@ -1,5 +1,5 @@
-const CACHE = "masroufi-v20261224-3";
-const SHELL = ["./", "index.html", "app.css?v=20261224-3", "app.js?v=20261224-3", "manifest.webmanifest", "icon.svg"];
+const CACHE = "masroufi-v20261224-4";
+const SHELL = ["./", "index.html", "app.css?v=20261224-4", "app.js?v=20261224-4", "manifest.webmanifest", "icon.svg"];
 self.addEventListener("install", e => {
   e.waitUntil(caches.open(CACHE).then(c => c.addAll(SHELL)).then(() => self.skipWaiting()));
 });

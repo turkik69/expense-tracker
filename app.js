@@ -2,7 +2,7 @@
 const SB_URL="https://vpsoxbvafsmbphuszxnt.supabase.co";
 const SB_KEY="sb_publishable_MPCLUT72GUEjpXeV91x0Ow_rPvBAIwT";
 const WORKER="https://masroufi-bank.turki-k69.workers.dev";
-const VERSION="20261224-3";
+const VERSION="20261224-4";
 const $=s=>document.querySelector(s);
 const esc=s=>String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 const fmt=n=>Number(n||0).toLocaleString("ar-OM",{minimumFractionDigits:3,maximumFractionDigits:3});
@@ -266,7 +266,7 @@ function parseBank(text){
     // صيغة بنك مسقط: You have sent OMR .. to NAME from your a/c
     /\bsent\s+(?:OMR\s*)?[\d,]+(?:\.\d{1,3})?\s+to\s+([A-Za-z\u0621-\u064A][A-Za-z0-9\u0621-\u064A &.\-]{1,40}?)(?=\s+from\s+your|\s+using|\.|,|$)/i,
     // الإيداع الوارد: You have received OMR .. from NAME
-    /\breceived\s+(?:OMR\s*)?[\d,]+(?:\.\d{1,3})?\s+from\s+([A-Za-z\u0621-\u064A][A-Za-z0-9\u0621-\u064A &.\-]{1,40}?)(?=\s+to\s+your|\s+in\s+your|\s+using|\.|,|$)/i,
+    /\breceived\s+(?:OMR\s*)?[\d,]+(?:\.\d{1,3})?\s+from\s+([A-Za-z\u0621-\u064A][A-Za-z0-9\u0621-\u064A &.\-]{1,40}?)(?=\s+to\s+your|\s+in\s+your|\s+using|\s+on\s+\d|\.|,|$)/i,
     /(?:transferred|paid)\s+(?:OMR\s*)?[\d,]+(?:\.\d{1,3})?\s+to\s+([A-Za-z\u0621-\u064A][A-Za-z0-9\u0621-\u064A &.\-]{1,40}?)(?=\s+from|\s+using|\.|,|$)/i,
     // صحار الدولي: as TRF/NAME/refs أو as MIN BAL CHRG
     /\bas\s+(?:TRF\/)?([A-Za-z\u0621-\u064A][A-Za-z0-9\u0621-\u064A &.\-]{1,40}?)(?=\/|\.|,|$)/i,
@@ -279,6 +279,9 @@ function parseBank(text){
     /(?:POS|شراء|purchase)\s+(?:OMR\s*[\d.]+\s+)?(?:at\s+)?([A-Za-z][A-Za-z0-9 &.\-]{2,40}?)(?=\.|,|\s+(?:on|balance|ref)|$)/i,
     /(?:في|من)[:\s]+([A-Za-z\u0621-\u064A][A-Za-z0-9\u0621-\u064A &.\-]{2,40}?)(?=\.|،|,|\s+(?:بتاريخ|رصيد|on|balance|ref|رقم)|$)/i];
   for(const p of merPats){m=t.match(p);if(m&&m[1]){const cand=m[1].trim().replace(/\s+/g," ");if(!/^\d/.test(cand)&&!/^حساب/.test(cand)){merchant=cand;break}}}
+  // تنظيف اسم المرسِل/الجهة من عبارات التحويل حوله حتى يظهر الاسم وحده في خانة «من أين دخل»
+  merchant=merchant.replace(/^(?:تحويل(?:\s+وارد)?|إيداع|ايداع)\s+من\s+/,"").replace(/^من\s+/,"")
+    .replace(/\s+في\s+(?:حسابك|حسابكم|حسابي).*$/,"").replace(/\s+في\s+\d.*$/,"").trim();
   const expense=/\bsent\b|\bdebited?\b|\bpurchase\b|خصم|شراء|سحب|حوّلت|حولت|أرسلت|ارسلت/i.test(t);
   const income=!expense&&/إيداع|ايداع|راتب|رواتب|لحسابكم|cashback|credited|deposit|salary|تحويل وارد|أُضيف|اضيف|\breceived\b|استلمت|وارد/i.test(t);
   return{amount,merchant,date,balance,type:income?"income":"expense",category:income?"دخل":guessCat(merchant+" "+t)};
@@ -362,7 +365,7 @@ function renderAdd(){
   <div class="card">
   <div class="seg"><button data-act="atype" data-id="expense" class="${addState.type==="expense"?"on-exp":""}">مصروف</button><button data-act="atype" data-id="income" class="${addState.type==="income"?"on-inc":""}">دخل</button></div>
   <label>المبلغ</label><div class="amount-wrap"><input id="amtInput" inputmode="decimal" placeholder="0.000" value="${esc(addState.amount)}"><span>ر.ع</span></div>
-  <label>العنصر المصروف لأجله / الجهة</label><input id="noteInput" placeholder="مثال: وقود، راشن البيت، فاتورة الكهرباء" value="${esc(addState.note)}">
+  <label>${addState.type==="income"?"من أين دخل المبلغ / المرسِل":"العنصر المصروف لأجله / الجهة"}</label><input id="noteInput" placeholder="${addState.type==="income"?"اسم الشخص أو الجهة المرسِلة":"مثال: وقود، راشن البيت، فاتورة الكهرباء"}" value="${esc(addState.note)}">
   ${addState.type==="expense"?`<label>التصنيف</label><div class="cat-grid">${cats.map(c=>`<button class="cat-pick ${addState.category===c.name?"on":""}" data-act="acat" data-id="${esc(c.name)}">${tile(c.name)}${esc(c.name)}</button>`).join("")}</div>`:""}
   <label>التاريخ</label><input id="dateInput" type="date" value="${addState.date}">
   <button class="primary" data-act="saveAdd">حفظ العملية</button></div>
@@ -550,7 +553,7 @@ function openReview(){
   ${pending.map(p=>`<div class="card review-card" data-pid="${p.id}">
     <span class="pill">${icon("bank",2)} ${p.source==="shortcut"?"وصلت تلقائيًا من البنك":"رسالة ملصوقة"}</span>
     <label>المبلغ (ر.ع)</label><input class="p-amt" inputmode="decimal" value="${p.amount??""}" placeholder="لم يُستخرج، اكتبه">
-    <label>العنصر المصروف لأجله / الجهة</label><input class="p-note" value="${esc(p.merchant||"")}" placeholder="مثال: وقود، راشن، فاتورة">
+    <label>${p.type==="income"?"من أين دخل المبلغ / المرسِل":"العنصر المصروف لأجله / الجهة"}</label><input class="p-note" value="${esc(p.merchant||"")}" placeholder="${p.type==="income"?"اسم الشخص أو الجهة المرسِلة":"مثال: وقود، راشن، فاتورة"}">
     <label>التصنيف</label><select class="p-cat">${catOptions(p.category)}</select>
     <label>التاريخ</label><input class="p-date" type="date" value="${p.date}">
     ${p.balance!=null?`<p style="font-weight:700;color:var(--muted)">الرصيد بعد العملية: ${fmt(p.balance)} ر.ع</p>`:""}
@@ -563,7 +566,7 @@ function openEditTx(t){
   openSheet(`<h2>تحرير العملية</h2><p class="hint">عدّل أي عنصر ثم احفظ.</p>
   <div class="seg"><button id="eTypeExp" class="${t.type!=="income"?"on-exp":""}">مصروف</button><button id="eTypeInc" class="${t.type==="income"?"on-inc":""}">دخل</button></div>
   <label>المبلغ (ر.ع)</label><input id="eAmt" inputmode="decimal" value="${t.amount}">
-  <label>العنصر المصروف لأجله / الجهة</label><input id="eNote" value="${esc(t.note||"")}">
+  <label>${t.type==="income"?"من أين دخل المبلغ / المرسِل":"العنصر المصروف لأجله / الجهة"}</label><input id="eNote" value="${esc(t.note||"")}">
   <label>التصنيف</label><select id="eCat">${catOptions(t.category)}</select>
   <label>التاريخ</label><input id="eDate" type="date" value="${t.date}">
   <button class="primary" data-act="saveTx" data-id="${t.id}">حفظ التعديل</button>
