@@ -33,6 +33,7 @@ function summarize(raw){
     /\bas\s+TRF\/([^\/\.]+)\//i,
     /\bas\s+([A-Za-z][A-Za-z &\-]{2,40}?)(?:\.|available balance|$)/i,
     /بطاقة الخصم المباشر[^.]*?في\s+(.+?)(?:\.|رصيدك|$)/,
+    /^\s*[\d,]+\.\d{3}-?\s+(.+?)\s+من حسابكم/,
     /^\s*[\d,]+\.\d{3}\s+(.+?)\s+لحسابكم/,
     /(رواتب)\s+لحسابكم/,
     /credited(?:\s+with)?\s+OMR\s*[\d.,]+\s+(?:from|by)\s+(.+?)(?:\.|available balance|$)/i,
@@ -41,7 +42,7 @@ function summarize(raw){
     /\bat\s+([A-Za-z][A-Za-z0-9 &.\-]{2,40}?)(?:\.|available balance|balance|$)/i,
   ];
   for(const p of pats){const mm=t.match(p);if(mm&&mm[1]){name=mm[1].trim();break}}
-  name=name.replace(/\bOM\d[A-Z0-9]*\b/gi,"").replace(/\bOMBMCT\b/gi,"").replace(/[\d]{6,}/g,"").replace(/\s{2,}/g," ").replace(/[.\s]+$/,"").slice(0,60).trim();
+  name=name.replace(/شراء\s*(?:إلكتروني|الكتروني|إلكترون|الكترون)/g,"شراء إلكتروني").replace(/\bOM\d[A-Z0-9]*\b/gi,"").replace(/\bOMBMCT\b/gi,"").replace(/[\d]{6,}/g,"").replace(/\s{2,}/g," ").replace(/[.\s]+$/,"").slice(0,60).trim();
   if(/^(account|حسابك|حسابكم)$/i.test(name))name="";
   let month=null,dm;
   const mk=(y,mo)=>{mo=+mo;return mo>=1&&mo<=12?y+"-"+String(mo).padStart(2,"0"):null};
@@ -60,7 +61,7 @@ function summarize(raw){
 /* ---------- تجاهل الرسائل غير البنكية + التصنيف التلقائي الواثق (نفس قواعد التطبيق) ---------- */
 function isBankNoise(raw){
   const t=" "+String(raw||"").replace(/[٠-٩]/g,d=>"٠١٢٣٤٥٦٧٨٩".indexOf(d)).replace(/ـ/g,"").replace(/\s+/g," ").trim()+" ";
-  const hasAmount=/(?:OMR|ر\.?\s?ع\.?|ريال)\s*[\d,.]+|[\d,]+(?:\.\d{1,3})?\s*-?\s*(?:OMR|ر\.?\s?ع)/i.test(t)||/^\s*[\d,]+\.\d{3}\s+.+?\s+لحسابكم/.test(t);
+  const hasAmount=/(?:OMR|ر\.?\s?ع\.?|ريال)\s*[\d,.]+|[\d,]+(?:\.\d{1,3})?\s*-?\s*(?:OMR|ر\.?\s?ع|ريال)/i.test(t)||/^\s*[\d,]+\.\d{3}\s*-?\s+.+?\s+(?:لحسابكم|من حسابكم|من حسابك)/.test(t);
   const strongMove=/تم خصم|خصم مبلغ|تم إيداع|تم ايداع|لحسابكم|رواتب|راتب|debited|credited|\bsent\b|\breceived\b|transferred|paid OMR|deposit/i.test(t);
   if(hasAmount&&strongMove)return false;
   const promo=/عرض خاص|عروض|تخفيض|احصل على|استمتع|لفترة محدودة|اشترك الآن|اشترك الان|صيانة|توقف الخدمة|انقطاع الخدمة|maintenance|service interruption|اكتتاب|طرح عام|IPO|كل عام وأنتم|عيد مبارك|رمضان كريم|تهنئة|رمز التحقق|رمز الدخول|OTP|one[- ]time (?:code|password)|verification code|أخبار|نشرة/i.test(t);
@@ -74,7 +75,7 @@ const HINTS=[["مواصلات",["SHELL","OMAN OIL","AL MAHA","ORPIC","PETROL","F
 ["مطاعم ومقاهي",["CAFE","RESTAURANT","COFFEE","GRILL","BAKERY","KITCHEN","مطعم","كافيه","قهوة"]],
 ["فواتير",["OMANTEL","OOREDOO","VODAFONE","AWASR","ELECTRICITY","MAJAN","MAZOON","TANWEER","WATER","عمانتل","أوريدو","كهرباء","مياه"]],
 ["صحة",["PHARMACY","HOSPITAL","CLINIC","صيدلية","مستشفى"]],
-["تسوق",["MALL","STORE","SHOP","مول","متجر"]],
+["تسوق",["MALL","STORE","SHOP","ECOMMERCE","E-COMMERCE","مول","متجر","شراء إلكتروني"]],
 ["ترفيه",["CINEMA","VOX","سينما"]]];
 const normMerchant=s=>String(s||"").toUpperCase().replace(/[^\p{L}\p{N} ]/gu," ").replace(/\s+/g," ").trim();
 const DEFAULT_CATS=["بقالة","مواصلات","سكن","ترفيه","فواتير","مطاعم ومقاهي","أخرى"];
