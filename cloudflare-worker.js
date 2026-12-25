@@ -248,11 +248,12 @@ async scheduled(event,env,ctx){
 async fetch(req,env,ctx){
   const url=new URL(req.url);
   if(req.method==="OPTIONS")return new Response(null,{headers:corsHeaders(req)});
-  if(url.pathname==="/health")return json(req,{ok:true,service:"masroufi-bank",push:true,autoClassify:true,noiseFilter:true,budgetAlerts:true,monthlySummary:true});
+  if(url.pathname==="/health")return json(req,{ok:true,service:"masroufi-bank",push:true,autoClassify:true,noiseFilter:true,budgetAlerts:true,monthlySummary:true,connectionStatus:true});
   const key=url.searchParams.get("key")||"";
   if(key.length<32)return json(req,{error:"unauthorized"},401);
   const id=await sha(key);
-  const box="box:"+id, subKey="sub:"+id, seenKey="seen:"+id, cfgKey="cfg:"+id, ignKey="ignored:"+id;
+  const box="box:"+id, subKey="sub:"+id, seenKey="seen:"+id, cfgKey="cfg:"+id, ignKey="ignored:"+id, metaKey="meta:"+id;
+  const touchMeta=async(patch)=>{try{const old=JSON.parse(await env.INBOX.get(metaKey)||"{}");await env.INBOX.put(metaKey,JSON.stringify({...old,...patch}),{expirationTtl:60*60*24*180})}catch(e){}};
   if(url.pathname==="/subscribe"&&req.method==="POST"){
     let body={};try{body=await req.json()}catch(e){}
     const sub=body.subscription;
@@ -260,6 +261,7 @@ async fetch(req,env,ctx){
     const subs=JSON.parse(await env.INBOX.get(subKey)||"[]").filter(s=>s.endpoint!==sub.endpoint);
     subs.push({endpoint:sub.endpoint,keys:{p256dh:sub.keys.p256dh,auth:sub.keys.auth},at:new Date().toISOString()});
     await env.INBOX.put(subKey,JSON.stringify(subs.slice(-5)));
+    await touchMeta({lastSubscribeAt:new Date().toISOString(),pushSubscriptions:Math.min(subs.length,5)});
     return json(req,{ok:true,subs:Math.min(subs.length,5)});
   }
   if(url.pathname==="/unsubscribe"&&req.method==="POST"){
@@ -270,6 +272,7 @@ async fetch(req,env,ctx){
   }
   if(url.pathname==="/test-push"&&req.method==="POST"){
     const sent=await notifyAll(env,subKey,{title:"مصروفي: إشعار تجريبي",body:"الإشعارات تعمل ✅ سيصلك تنبيه عند كل خصم أو إيداع جديد.",url:"./?review=1",tag:"masroufi-test"});
+    await touchMeta({lastTestPushAt:new Date().toISOString(),lastTestPushSent:sent});
     return json(req,{ok:true,sent});
   }
   if(url.pathname==="/config"&&req.method==="POST"){
@@ -308,31 +311,45 @@ async fetch(req,env,ctx){
     }
     return json(req,{ok:true,alerts:fresh.length,sent});
   }
+  if(url.pathname==="/status"&&req.method==="GET"){
+    const meta=JSON.parse(await env.INBOX.get(metaKey)||"{}");
+    const items=JSON.parse(await env.INBOX.get(box)||"[]");
+    const subs=JSON.parse(await env.INBOX.get(subKey)||"[]");
+    return json(req,{ok:true,...meta,queued:items.length,pushSubscriptions:subs.length,
+      lastQueuedAt:items.length?items[items.length-1].at:null,
+      ignoredTotal:parseInt(await env.INBOX.get(ignKey)||"0",10)});
+  }
   if(url.pathname==="/inbox"&&req.method==="POST"){
     let body={};try{body=await req.json()}catch(e){}
     const text=String(body.text||body.message||"").trim().slice(0,2000);
     if(!text)return json(req,{error:"empty"},400);
+    const receivedAt=new Date().toISOString();
     if(isBankNoise(text)){
       // إعلان/صيانة/اكتتاب/رمز دخول: تجاهل كلي بلا تخزين محتوى ولا إشعار (عدّاد إجمالي فقط)
       const n=parseInt(await env.INBOX.get(ignKey)||"0",10)+1;
       await env.INBOX.put(ignKey,String(n));
+      await touchMeta({lastReceivedAt:receivedAt,lastIgnoredAt:receivedAt,lastOutcome:"ignored"});
       return json(req,{ok:true,ignored:true});
     }
     const items=JSON.parse(await env.INBOX.get(box)||"[]");
     const h=await sha(text.toLowerCase());
     const seen=JSON.parse(await env.INBOX.get(seenKey)||"[]");
-    if(items.some(i=>i.hash===h)||seen.includes(h))return json(req,{ok:true,duplicate:true});
+    if(items.some(i=>i.hash===h)||seen.includes(h)){
+      await touchMeta({lastReceivedAt:receivedAt,lastDuplicateAt:receivedAt,lastOutcome:"duplicate"});
+      return json(req,{ok:true,duplicate:true});
+    }
     const cfg=JSON.parse(await env.INBOX.get(cfgKey)||"null");
     const sum=summarize(text);
     const decision=classifyBank(sum,text,cfg);
     if(cfg&&cfg.auto===false)decision.auto=false;
     const budgetAlerts=applyBudgetArrival(cfg,sum,decision);
     if(budgetAlerts.length)await env.INBOX.put(cfgKey,JSON.stringify(cfg));
-    items.push({id:Date.now()+"-"+h.slice(0,8),hash:h,text,at:new Date().toISOString(),decision});
+    items.push({id:Date.now()+"-"+h.slice(0,8),hash:h,text,at:receivedAt,decision});
     await env.INBOX.put(box,JSON.stringify(items.slice(-50)),{expirationTtl:60*60*24*30});
     seen.push(h);
     await env.INBOX.put(seenKey,JSON.stringify(seen.slice(-200)),{expirationTtl:60*60*24*90});
     // إشعار فوري للعملية الجديدة فقط (المكرر لا يُشعِر)
+    await touchMeta({lastReceivedAt:receivedAt,lastAcceptedAt:receivedAt,lastOutcome:decision.auto?"filed":"review"});
     ctx.waitUntil((async()=>{await notifyAll(env,subKey,pushPayload(text,decision));
       for(const a of budgetAlerts)await notifyAll(env,subKey,budgetAlertPayload(a))})().catch(()=>{}));
     return json(req,{ok:true,queued:items.length,budgetAlerts:budgetAlerts.length});
