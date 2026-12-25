@@ -18,11 +18,11 @@ const concat=(...arrs)=>{const n=arrs.reduce((a,x)=>a+x.length,0);const out=new 
 
 /* ---------- ملخص العملية للإشعار فقط (التحليل الكامل في التطبيق) ---------- */
 function summarize(raw){
-  let t=String(raw||"").replace(/[٠-٩]/g,d=>"٠١٢٣٤٥٦٧٨٩".indexOf(d)).replace(/ـ/g,"").replace(/\s+/g," ").trim();
+  let t=String(raw||"").replace(/[٠-٩]/g,d=>"٠١٢٣٤٥٦٧٨٩".indexOf(d)).replace(/٫/g,".").replace(/٬/g,",").replace(/ـ/g,"").replace(/\s+/g," ").trim();
   const income=/received|credited|إيداع|ايداع|لحسابكم|رواتب|salary|cashback/i.test(t)&&!/debited|تم خصم|خصم مبلغ/i.test(t);
   const typeKnown=income||/debited|تم خصم|خصم مبلغ|\bsent\b|transferred|paid|purchase|شراء|سحب/i.test(t);
   // احذف عبارة الرصيد حتى لا يُلتقط مبلغه
-  const noBal=t.replace(/(رصيدك الحالي هو|رصيدك الآن|رصيدك المتاح|الرصيد|available balance(?: is)?|balance(?: is)?)\s*:?\s*(OMR|ر\.ع\.?)?\s*[\d][\d,]*(\.\d+)?\s*(OMR|ر\.ع\.?)?/gi," ");
+  const noBal=t.replace(/(رصيدك الحالي هو|رصيدك الآن|رصيدك المتاح|الرصيد|new available balance(?: is)?|available balance(?: is)?|balance(?: is)?)\s*:?\s*(OMR|ر\.ع\.?)?\s*[\d][\d,]*(\.\d+)?\s*(OMR|ر\.ع\.?)?/gi," ");
   let amount=null;
   let m=noBal.match(/(?:OMR|ر\.ع\.?)\s*(\d[\d,]*\.\d+|\.\d+|\d[\d,]*)/i)||noBal.match(/(\d[\d,]*\.\d+|\.\d+|\d[\d,]*)\s*-?\s*(?:OMR|ر\.ع)/i)||noBal.match(/مبلغ\s*(\d[\d,]*\.\d+|\d[\d,]*)/)||noBal.match(/^\s*(\d[\d,]*\.\d{3})\b/);
   if(m)amount=parseFloat(m[1].replace(/,/g,""));
@@ -37,6 +37,7 @@ function summarize(raw){
     /^\s*[\d,]+\.\d{3}\s+(.+?)\s+لحسابكم/,
     /(رواتب)\s+لحسابكم/,
     /credited(?:\s+with)?\s+OMR\s*[\d.,]+\s+(?:from|by)\s+(.+?)(?:\.|available balance|$)/i,
+    /\bis\s+credited\s+to\s+your\s+a\/c\s+\S+.*?\bfrom\s+(.+?)(?:\s+on\s+\d|\.|new available balance|$)/i,
     /(?:تحويل وارد|استلمت|تم إيداع|تم ايداع)[^.]*?من\s+(.+?)(?:\.|في حسابك|رصيدك|$)/,
     /(?:لدى|عند)\s+(.+?)(?:\.|رصيدك|الرصيد|$)/,
     /\bat\s+([A-Za-z][A-Za-z0-9 &.\-]{2,40}?)(?:\.|available balance|balance|$)/i,
@@ -47,7 +48,7 @@ function summarize(raw){
   let month=null,dm;
   const mk=(y,mo)=>{mo=+mo;return mo>=1&&mo<=12?y+"-"+String(mo).padStart(2,"0"):null};
   if(dm=t.match(/(\d{4})[-\/](\d{1,2})[-\/]\d{1,2}/))month=mk(dm[1],dm[2]);
-  else if(dm=t.match(/\d{1,2}[-\/](\d{1,2})[-\/](\d{4})/))month=mk(dm[3],dm[1]);
+  else if(dm=t.match(/\d{1,2}[-\/](\d{1,2})[-\/](\d{4})/))month=mk(dm[2],dm[1]);
   else if(dm=t.match(/\d{1,2}[-\/](\d{1,2})\s+(\d{4})/))month=mk(dm[2],dm[1]);
   else if(dm=t.match(/(?:في|on)\s+\d{1,2}[-\/](\d{1,2})(?![-\/\d])/i)){
     const now=new Date(Date.now()+4*3600*1000);let y=now.getUTCFullYear();
@@ -60,7 +61,7 @@ function summarize(raw){
 
 /* ---------- تجاهل الرسائل غير البنكية + التصنيف التلقائي الواثق (نفس قواعد التطبيق) ---------- */
 function isBankNoise(raw){
-  const t=" "+String(raw||"").replace(/[٠-٩]/g,d=>"٠١٢٣٤٥٦٧٨٩".indexOf(d)).replace(/ـ/g,"").replace(/\s+/g," ").trim()+" ";
+  const t=" "+String(raw||"").replace(/[٠-٩]/g,d=>"٠١٢٣٤٥٦٧٨٩".indexOf(d)).replace(/٫/g,".").replace(/٬/g,",").replace(/ـ/g,"").replace(/\s+/g," ").trim()+" ";
   const hasAmount=/(?:OMR|ر\.?\s?ع\.?|ريال)\s*[\d,.]+|[\d,]+(?:\.\d{1,3})?\s*-?\s*(?:OMR|ر\.?\s?ع|ريال)/i.test(t)||/^\s*[\d,]+\.\d{3}\s*-?\s+.+?\s+(?:لحسابكم|من حسابكم|من حسابك)/.test(t);
   const strongMove=/تم خصم|خصم مبلغ|تم إيداع|تم ايداع|لحسابكم|رواتب|راتب|debited|credited|\bsent\b|\breceived\b|transferred|paid OMR|deposit/i.test(t);
   if(hasAmount&&strongMove)return false;

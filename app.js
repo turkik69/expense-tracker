@@ -2,7 +2,7 @@
 const SB_URL="https://vpsoxbvafsmbphuszxnt.supabase.co";
 const SB_KEY="sb_publishable_MPCLUT72GUEjpXeV91x0Ow_rPvBAIwT";
 const WORKER="https://masroufi-bank.turki-k69.workers.dev";
-const VERSION="20261225-1";
+const VERSION="20261225-2";
 const VAPID_PUBLIC="BGsPMFMtajwctzBI3wVw8QYs5CYjWfRlSvvNnhDvV9P9KYs0alsWf_HE1CiSIBCIk3OWd07jQOf73M1S0yVz8YA";
 const $=s=>document.querySelector(s);
 const esc=s=>String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
@@ -159,7 +159,7 @@ async function enterRecovery(){
 function renderRecovery(){
   $("#bottomNav").hidden=true;
   const name=session?.user?.user_metadata?.username||"";
-  $("#app").innerHTML=`<div class="auth"><div class="auth-hero"><img class="brand-mark" src="icon-symbol-512.png?v=20261225-1" alt="مصروفي"><h1>مصروفي</h1><p>استعادة كلمة المرور</p></div>
+  $("#app").innerHTML=`<div class="auth"><div class="auth-hero"><img class="brand-mark" src="icon-symbol-512.png?v=20261225-2" alt="مصروفي"><h1>مصروفي</h1><p>استعادة كلمة المرور</p></div>
   <div class="card">
   <p style="line-height:1.9;font-weight:600;color:var(--muted)">${name?`أهلًا <b>${esc(name)}</b>، `:""}ضع كلمة مرور جديدة من اختيارك، وبعد حفظها تدخل حسابك مباشرة وبياناتك كما هي.</p>
   <label>كلمة المرور الجديدة</label><input id="recPass" type="password" autocomplete="new-password" placeholder="٦ أحرف على الأقل">
@@ -227,6 +227,7 @@ async function loadAll(){
   }
   monthlyBudget=Number(st?.[0]?.monthly_budget||0);
   periodStart=st?.[0]?.period_start||session.user.created_at;
+  await syncBankSecretWithAccount();
 }
 const curMonth=()=>monthKey(today());
 const monthTxs=()=>txs.filter(t=>monthKey(t.date)===curMonth());
@@ -393,6 +394,8 @@ function parseBank(text){
     // عمان العربي خصم بالبطاقة: ... بطاقة الخصم المباشر المنتهية بـ NNNN في MERCHANT
     /بطاقة[^.]*?\sفي\s+([A-Za-z\u0621-\u064A][A-Za-z0-9\u0621-\u064A &.\-]{2,40}?)(?=\.|،|,|\s+رصيد|$)/,
     /(?:credited|deposited)(?:\s+with)?\s+(?:OMR\s*)?[\d,]+(?:\.\d{1,3})?(?:\s+(?:from|by)\s+([A-Za-z\u0621-\u064A][A-Za-z0-9\u0621-\u064A &.\-]{1,40}?)(?=\s+to\s+your|\s+using|\.|,|$))?/i,
+    // حوالة واردة بصيغة OMR .. is credited to your a/c .. from NAME
+    /\bis\s+credited\s+to\s+your\s+a\/c\s+\S+.*?\bfrom\s+([A-Za-z\u0621-\u064A][A-Za-z0-9\u0621-\u064A &.\-]{1,40}?)(?=\s+on\s+\d|\.|,|$)/i,
     /(?:لدى|عند|at|merchant)[:\s]+([A-Za-z\u0621-\u064A][A-Za-z0-9\u0621-\u064A &.\-]{2,40}?)(?=\.|،|,|\s+(?:بتاريخ|رصيد|on|balance|ref|رقم)|$)/i,
     /(?:POS|شراء|purchase)\s+(?:OMR\s*[\d.]+\s+)?(?:at\s+)?([A-Za-z][A-Za-z0-9 &.\-]{2,40}?)(?=\.|,|\s+(?:on|balance|ref)|$)/i,
     /(?:في|من)[:\s]+([A-Za-z\u0621-\u064A][A-Za-z0-9\u0621-\u064A &.\-]{2,40}?)(?=\.|،|,|\s+(?:بتاريخ|رصيد|on|balance|ref|رقم)|$)/i];
@@ -426,7 +429,7 @@ async function addPendingFromText(text,source,decision){
 
 /* ---------- العرض ---------- */
 function topBar(title,sub){
-  return `<div class="topbar"><div class="brand"><img class="brand-mark" src="icon-symbol-512.png?v=20261225-1" alt="مصروفي"><div><h1>${esc(title)}</h1><small>${esc(sub||"")}</small></div></div>
+  return `<div class="topbar"><div class="brand"><img class="brand-mark" src="icon-symbol-512.png?v=20261225-2" alt="مصروفي"><div><h1>${esc(title)}</h1><small>${esc(sub||"")}</small></div></div>
   <button class="icon-btn" data-act="review" aria-label="بانتظار المراجعة" style="color:var(--deep)">${icon("bell")}${pending.length?`<span class="badge">${pending.length}</span>`:""}</button></div>`;
 }
 function txRow(t){
@@ -639,6 +642,38 @@ async function testPush(){
   toast(d.sent?"أُرسل الإشعار التجريبي، انظر أعلى شاشتك":"تعذر إرسال الإشعار التجريبي الآن");
 }
 function bankSecret(){let s=localStorage.getItem("masroufi_bank_secret");if(!s){const a=new Uint8Array(24);crypto.getRandomValues(a);s=[...a].map(x=>x.toString(16).padStart(2,"0")).join("");localStorage.setItem("masroufi_bank_secret",s)}return s}
+/* المفتاح مربوط بالحساب لا بالجهاز: حذف الأيقونة وإعادة إضافتها كان يولّد مفتاحًا جديدًا
+   بينما الأتمتات ترسل للقديم، فلا تصل العمليات ولا الإشعارات. يُحفظ في بيانات الحساب
+   ويُستعاد عند كل دخول، ويمكن استرجاع رابط الأتمتات القديم بلصقه في الإعدادات. */
+const validBankSecret=s=>/^[a-f0-9]{32,128}$/i.test(String(s||""));
+async function persistBankSecret(s){
+  try{const u=await sb("/auth/v1/user",{method:"PUT",body:JSON.stringify({data:{...(session.user.user_metadata||{}),masroufi_bank_secret:s}})});
+    if(u&&u.user_metadata)session.user.user_metadata=u.user_metadata;
+    localStorage.setItem("masroufi_session",JSON.stringify(session));}catch(e){}
+}
+async function syncBankSecretWithAccount(){
+  const meta=session?.user?.user_metadata?.masroufi_bank_secret;
+  if(validBankSecret(meta)){if(localStorage.getItem("masroufi_bank_secret")!==meta)localStorage.setItem("masroufi_bank_secret",meta);return}
+  await persistBankSecret(bankSecret());
+}
+async function ensurePushRegistered(){
+  try{if(!pushSupported()||Notification.permission!=="granted")return;
+    const sub=await currentPushSub();if(!sub)return;
+    await fetch(WORKER+"/subscribe?key="+encodeURIComponent(bankSecret()),{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({subscription:sub.toJSON()})});
+  }catch(e){}
+}
+async function restoreBankLink(raw){
+  const m=String(raw||"").match(/[?&]key=([a-f0-9]{32,128})/i)||String(raw||"").trim().match(/^([a-f0-9]{32,128})$/i);
+  if(!m||!validBankSecret(m[1])){toast("الصق رابط الاستقبال كاملًا من إحدى أتمتاتك في الاختصارات");return false}
+  localStorage.setItem("masroufi_bank_secret",m[1].toLowerCase());
+  await persistBankSecret(m[1].toLowerCase());
+  await ensurePushRegistered();
+  await syncBankConfig();
+  render();
+  toast("استُعيد رابط أتمتاتك ✅ أفحص الرسائل الواصلة الآن");
+  await checkInbox(true);
+  return true;
+}
 function renderSettings(){
   const url=WORKER+"/inbox?key="+bankSecret();
   $("#app").innerHTML=`<div class="screen">${topBar("الإعدادات",username)}
@@ -652,6 +687,8 @@ function renderSettings(){
   <li>احفظ. العملية الواضحة تُسجَّل تلقائيًا في تصنيفها، والمبهمة تصلك هنا في «بانتظار المراجعة».</li></ol>
   <label>رابطك السري الخاص (لا تشاركه)</label>
   <div class="copy-row"><input id="bankUrl" readonly value="${esc(url)}"><button data-act="copyBank">نسخ</button></div>
+  <label>عندك أتمتات مبنية برابط سابق؟ الصق رابطها هنا مرة واحدة ليعود التطبيق والأتمتات على نفس الرابط (انسخه من إجراء «إحضار محتويات الرابط» في إحدى أتمتاتك، ولا ترسله لأحد)</label>
+  <div class="copy-row"><input id="restoreBankUrl" dir="ltr" placeholder="https://…/inbox?key=…"><button data-act="restoreBank">استعادة</button></div>
   <button class="ghost" data-act="checkInbox">فحص الرسائل الواصلة الآن</button>
   <button class="ghost" data-act="paste">لصق رسالة بنك يدويًا</button>
   <div class="row-between" style="margin-top:14px"><span><b>التصنيف التلقائي</b><br><small style="color:var(--muted);font-weight:700">العملية الواضحة (راتب، كاش باك، رسوم، جهة معروفة أو صنّفتها من قبل، تحويل من شخص) تُسجَّل في مكانها الصحيح وتُعلَّم «صُنّفت تلقائيًا»؛ والمبهمة تبقى بانتظار مراجعتك. رسائل الإعلانات والصيانة والاكتتاب تُتجاهل كليًا.</small></span>
@@ -681,7 +718,7 @@ function renderSettings(){
 }
 function renderConfirmEmail(email){
   $("#bottomNav").hidden=true;
-  $("#app").innerHTML=`<div class="auth"><div class="auth-hero"><img class="brand-mark" src="icon-symbol-512.png?v=20261225-1" alt="مصروفي"><h1>مصروفي</h1><p>تأكيد البريد الإلكتروني</p></div>
+  $("#app").innerHTML=`<div class="auth"><div class="auth-hero"><img class="brand-mark" src="icon-symbol-512.png?v=20261225-2" alt="مصروفي"><h1>مصروفي</h1><p>تأكيد البريد الإلكتروني</p></div>
   <div class="card">
   <div class="info" style="line-height:1.9;text-align:start">أرسلنا رابط التأكيد إلى بريدك <b dir="ltr">${esc(email)}</b>، افتحه ثم سجّل دخولك. إن لم تجد الرسالة ابحث في «البريد غير المرغوب».</div>
   <div id="confirmMsg"></div>
@@ -702,7 +739,7 @@ function renderConfirmEmail(email){
   };
 }
 function renderAuth(){
-  $("#app").innerHTML=`<div class="auth"><div class="auth-hero"><img class="brand-mark" src="icon-symbol-512.png?v=20261225-1" alt="مصروفي"><h1>مصروفي</h1><p>مصروفاتك مرتبة، ورسائل بنكك تُسجَّل عنك</p></div>
+  $("#app").innerHTML=`<div class="auth"><div class="auth-hero"><img class="brand-mark" src="icon-symbol-512.png?v=20261225-2" alt="مصروفي"><h1>مصروفي</h1><p>مصروفاتك مرتبة، ورسائل بنكك تُسجَّل عنك</p></div>
   <div class="card"><div class="seg"><button id="tabLogin" class="on-inc">تسجيل الدخول</button><button id="tabSignup">حساب جديد</button></div>
   <label id="authUserLabel">اسم المستخدم أو البريد الإلكتروني</label><input id="authUser" autocomplete="username" placeholder="اسمك أو بريدك">
   <div id="emailRow" hidden><label>البريد الإلكتروني</label><input id="authEmail" type="email" autocomplete="email" inputmode="email" dir="ltr" style="text-align:left" placeholder="name@example.com">
@@ -913,6 +950,7 @@ document.addEventListener("click",async e=>{
     }
     else if(act==="copyBank"){await navigator.clipboard.writeText($("#bankUrl").value);toast("نُسخ رابطك السري")}
     else if(act==="checkInbox")checkInbox(true);
+    else if(act==="restoreBank")await restoreBankLink($("#restoreBankUrl").value);
     else if(act==="enablePush")await enablePush();
     else if(act==="disablePush")await disablePush();
     else if(act==="testPush")await testPush();
@@ -970,6 +1008,7 @@ async function boot(){
   if(authNotice)toast(authNotice);
   if(session){const q=new URLSearchParams(location.search);const wantReview=q.get("review")==="1",wantSummary=q.get("summary")==="1";
     if(wantSummary){summaryMonth=shiftMonth(curMonth(),-1);screen="summary";render()}
+    ensurePushRegistered();
     checkInbox(false).then(async()=>{await evaluateBudgetAlerts();await syncBankConfig();
       if(wantReview||wantSummary)history.replaceState(null,"",location.pathname);
       if(wantReview)openReview();if(wantSummary){summaryMonth=shiftMonth(curMonth(),-1);screen="summary";render()}})}
