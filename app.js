@@ -83,11 +83,33 @@ const tileIcon=(i,bg,fg,sm)=>`<span class="tile${sm?" sm":""}" style="background
 
 /* ---------- البنوك وشعاراتها ---------- */
 const BANKS=[
- {id:"bankmuscat",name:"بنك مسقط",short:"مسقط"},
- {id:"oab",name:"بنك عمان العربي",short:"عمان العربي"},
- {id:"nbo",name:"البنك الوطني العماني",short:"الوطني"},
- {id:"sohar",name:"صحار الدولي",short:"صحار"},
- {id:"cash",name:"نقدي / بدون بنك",short:"نقدي"}];
+ {id:"bankmuscat",name:"بنك مسقط",short:"مسقط",group:"بنوك محلية"},
+ {id:"oab",name:"بنك عمان العربي",short:"عمان العربي",group:"بنوك محلية"},
+ {id:"nbo",name:"البنك الوطني العماني",short:"الوطني",group:"بنوك محلية"},
+ {id:"sohar",name:"صحار الدولي",short:"صحار",group:"بنوك محلية"},
+ {id:"dhofar",name:"بنك ظفار",short:"ظفار",group:"بنوك محلية"},
+ {id:"ahli",name:"البنك الأهلي",short:"الأهلي",group:"بنوك محلية"},
+ {id:"housing",name:"بنك الإسكان العماني",short:"الإسكان",group:"بنوك محلية"},
+ {id:"development",name:"بنك التنمية",short:"التنمية",group:"بنوك محلية"},
+ {id:"oib",name:"بنك الاستثمار العماني",short:"الاستثمار العماني",group:"بنوك محلية"},
+ {id:"nizwa",name:"بنك نزوى",short:"نزوى",group:"بنوك إسلامية ونوافذها"},
+ {id:"alizz",name:"بنك العز الإسلامي",short:"العز الإسلامي",group:"بنوك إسلامية ونوافذها"},
+ {id:"meethaq",name:"ميثاق للصيرفة الإسلامية",short:"ميثاق",group:"بنوك إسلامية ونوافذها"},
+ {id:"muzn",name:"مزن للصيرفة الإسلامية",short:"مزن",group:"بنوك إسلامية ونوافذها"},
+ {id:"soharislamic",name:"صحار الإسلامي",short:"صحار الإسلامي",group:"بنوك إسلامية ونوافذها"},
+ {id:"maisarah",name:"ميسرة للخدمات المصرفية الإسلامية",short:"ميسرة",group:"بنوك إسلامية ونوافذها"},
+ {id:"ahliislamic",name:"الأهلي الإسلامي",short:"الأهلي الإسلامي",group:"بنوك إسلامية ونوافذها"},
+ {id:"fab",name:"بنك أبوظبي الأول",short:"أبوظبي الأول",group:"فروع بنوك أجنبية"},
+ {id:"qnb",name:"بنك قطر الوطني",short:"قطر الوطني",group:"فروع بنوك أجنبية"},
+ {id:"mashreq",name:"بنك المشرق",short:"المشرق",group:"فروع بنوك أجنبية"},
+ {id:"hsbc",name:"بنك إتش إس بي سي الشرق الأوسط – فرع عُمان",short:"HSBC",group:"فروع بنوك أجنبية"},
+ {id:"stanchart",name:"بنك ستاندرد تشارترد",short:"ستاندرد تشارترد",group:"فروع بنوك أجنبية"},
+ {id:"gib",name:"بنك الخليج الدولي",short:"الخليج الدولي",group:"فروع بنوك أجنبية"},
+ {id:"beirut",name:"بنك بيروت",short:"بيروت",group:"فروع بنوك أجنبية"},
+ {id:"sbi",name:"ستيت بنك أوف إنديا",short:"SBI",group:"فروع بنوك أجنبية"},
+ {id:"melli",name:"بنك ملي إيران",short:"ملي إيران",group:"فروع بنوك أجنبية"},
+ {id:"saderat",name:"بنك صادرات إيران",short:"صادرات إيران",group:"فروع بنوك أجنبية"},
+ {id:"cash",name:"نقدي / بدون بنك",short:"نقدي",group:"أخرى"}];
 const bankName=id=>(BANKS.find(b=>b.id===id)||{}).name||"";
 const bankShort=id=>(BANKS.find(b=>b.id===id)||{}).short||bankName(id);
 const bankLogo=id=>(window.BANK_LOGOS||{})[id]||"";
@@ -99,6 +121,29 @@ function bankTile(id,sm){
 // كشف البنك من صيغة رسالته نفسها (كل بنك له صيغته المميزة) — بلا تخمين عند الغموض
 function detectBank(text){
   const t=" "+String(text||"").replace(/ـ/g,"").replace(/\s+/g," ")+" ";
+  // النوافذ الإسلامية وبقية البنوك: بالاسم الصريح في الرسالة فقط، بلا تخمين صيغ
+  if(/ميثاق|meethaq/i.test(t))return "meethaq";
+  if(/مزن للصيرفة|muzn/i.test(t))return "muzn";
+  if(/صحار الإسلامي|sohar islamic/i.test(t))return "soharislamic";
+  if(/ميسرة|maisarah/i.test(t))return "maisarah";
+  if(/الأهلي الإسلامي|ahli islamic/i.test(t))return "ahliislamic";
+  if(/بنك نزوى|bank nizwa/i.test(t))return "nizwa";
+  if(/العز الإسلامي|alizz|al izz/i.test(t))return "alizz";
+  if(/بنك ظفار|bank ?dhofar/i.test(t))return "dhofar";
+  if(/البنك الأهلي|ahli ?bank/i.test(t))return "ahli";
+  if(/بنك الإسكان|oman housing bank/i.test(t))return "housing";
+  if(/بنك التنمية|development bank|oman development bank/i.test(t))return "development";
+  if(/بنك الاستثمار العماني|oman investment bank/i.test(t))return "oib";
+  if(/أبوظبي الأول|first abu dhabi|\bFAB\b/i.test(t))return "fab";
+  if(/قطر الوطني|qatar national|\bQNB\b/i.test(t))return "qnb";
+  if(/بنك المشرق|mashreq/i.test(t))return "mashreq";
+  if(/إتش إس بي سي|\bHSBC\b/i.test(t))return "hsbc";
+  if(/ستاندرد تشارترد|standard chartered/i.test(t))return "stanchart";
+  if(/الخليج الدولي|gulf international/i.test(t))return "gib";
+  if(/بنك بيروت|bank of beirut/i.test(t))return "beirut";
+  if(/ستيت بنك|state bank of india|\bSBI\b/i.test(t))return "sbi";
+  if(/ملي إيران|bank melli/i.test(t))return "melli";
+  if(/صادرات إيران|bank saderat/i.test(t))return "saderat";
   if(/بنك مسقط|bank\s?muscat|OMBMCT|you have (?:sent|received)|is credited to your a\/c|new available balance/i.test(t))return "bankmuscat";
   if(/صحار|sohar|MIN BAL CHRG|\bas TRF\/|\bCREDITED\b[^.]*available balance|debited[^.]*available balance/i.test(t))return "sohar";
   if(/البنك الوطني|\bNBO\b|تم خصم\s*OMR|تم إيداع\s*OMR|تم ايداع\s*OMR|رصيدك الآن\s*OMR/i.test(t))return "nbo";
@@ -145,7 +190,12 @@ async function patchTx(id,patch,bank){
   if(bank!==undefined)await setTxBank(id,bank);
 }
 function bankPicker(sel,act,extra){
-  return `<div class="bank-grid">${BANKS.map(b=>`<button type="button" class="bank-pick ${sel===b.id?"on":""}" data-act="${act}" data-id="${b.id}" ${extra||""} aria-label="${esc(b.name)}">${bankLogo(b.id)?`<img src="${bankLogo(b.id)}" alt="">`:icon("wallet")}<span>${esc(b.name)}</span></button>`).join("")}</div>`;
+  let lastGroup="",html="";
+  for(const b of BANKS){
+    if(b.group!==lastGroup){if(lastGroup)html+="</div>";html+=`<div class="bank-group-head">${esc(b.group)}</div><div class="bank-grid">`;lastGroup=b.group}
+    html+=`<button type="button" class="bank-pick ${sel===b.id?"on":""}" data-act="${act}" data-id="${b.id}" ${extra||""} aria-label="${esc(b.name)}">${bankLogo(b.id)?`<img src="${bankLogo(b.id)}" alt="">`:icon("wallet")}<span>${esc(b.name)}</span></button>`;
+  }
+  return html+"</div>";
 }
 function bankTotals(list){
   const m={};
