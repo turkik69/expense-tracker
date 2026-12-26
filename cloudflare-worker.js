@@ -30,7 +30,7 @@ function detectBank(raw){
   if(/العز الإسلامي|alizz|al izz/i.test(t))return "alizz";
   if(/بنك ظفار|bank ?dhofar/i.test(t))return "dhofar";
   if(/البنك الأهلي|ahli ?bank/i.test(t))return "ahli";
-  if(/بنك مسقط|bank\s?muscat|OMBMCT|you have (?:sent|received|withdrawn)|is credited to your a\/c|new available balance/i.test(t))return "bankmuscat";
+  if(/بنك مسقط|bank\s?muscat|OMBMCT|you have (?:sent|received|withdrawn)|is credited to your a\/c|new available balance|card of a\/c|avl\.?\s*bal|withdrawn from your a\/c/i.test(t))return "bankmuscat";
   if(/صحار|sohar|MIN BAL CHRG|\bas TRF\/|\bCREDITED\b.*?available balance|debited.*?available balance/i.test(t))return "sohar";
   if(/البنك الوطني|\bNBO\b|تم خصم\s*OMR|تم إيداع\s*OMR|تم ايداع\s*OMR|رصيدك الآن\s*OMR/i.test(t))return "nbo";
   if(/عمان العربي|oman arab|لحسابكم|من حسابكم|بطاقة الخصم المباشر|شراء\s*(?:إلكتروني|الكتروني|إلكترون|الكترون)/i.test(t))return "oab";
@@ -51,18 +51,19 @@ function isAtmWithdrawal(raw){
 function summarize(raw){
   let t=String(raw||"").replace(/[٠-٩]/g,d=>"٠١٢٣٤٥٦٧٨٩".indexOf(d)).replace(/٫/g,".").replace(/٬/g,",").replace(/ـ/g,"").replace(/\s+/g," ").trim();
   const transfer=isAtmWithdrawal(t);
-  const income=!transfer&&/received|credited|إيداع|ايداع|لحسابكم|رواتب|salary|cashback/i.test(t)&&!/debited|تم خصم|خصم مبلغ/i.test(t);
-  const typeKnown=transfer||income||/debited|تم خصم|خصم مبلغ|\bsent\b|transferred|paid|purchase|شراء|سحب/i.test(t);
+  const income=!transfer&&/received|credited|إيداع|ايداع|لحسابكم|رواتب|salary|cashback/i.test(t)&&!/debited|used for|تم خصم|خصم مبلغ/i.test(t);
+  const typeKnown=transfer||income||/debited|تم خصم|خصم مبلغ|\bsent\b|transferred|paid|purchase|used for|\bpos\b|deducted|charged|شراء|سحب|دفع|بطاقة/i.test(t);
   // احذف عبارة الرصيد حتى لا يُلتقط مبلغه
-  const noBal=t.replace(/(رصيدك الحالي هو|رصيدك الآن|رصيدك المتاح|الرصيد|new available balance(?: is)?|available balance(?: is)?|balance(?: is)?)\s*:?\s*(OMR|ر\.ع\.?)?\s*[\d][\d,]*(\.\d+)?\s*(OMR|ر\.ع\.?)?/gi," ");
+  const noBal=t.replace(/(رصيدك الحالي هو|رصيدك الآن|رصيدك المتاح|الرصيد|new available balance(?: is)?|available balance(?: is)?|avl\.?\s*bal\.?|balance(?: is)?)\s*:?\s*(OMR|ر\.ع\.?)?\s*[\d][\d,]*(\.\d+)?\s*(OMR|ر\.ع\.?)?/gi," ");
   let amount=null;
   let m=noBal.match(/(?:OMR|ر\.ع\.?)\s*(\d[\d,]*\.\d+|\.\d+|\d[\d,]*)/i)||noBal.match(/(\d[\d,]*\.\d+|\.\d+|\d[\d,]*)\s*-?\s*(?:OMR|ر\.ع)/i)||noBal.match(/مبلغ\s*(\d[\d,]*\.\d+|\d[\d,]*)/)||noBal.match(/^\s*(\d[\d,]*\.\d{3})\b/);
   if(m)amount=parseFloat(m[1].replace(/,/g,""));
   let name="";
   const pats=[
-    /(?:sent|transferred|paid)\s+OMR\s*[\d.,]+\s+to\s+(.+?)(?:\.|available balance|$)/i,
+    /used for\s+(?:OMR\s*)?[\d.,]+\s+at\s+(.+?)(?:\s+on\s+\d|\.|avl|available balance|balance|$)/i,
+    /(?:sent|transferred|paid)\s+OMR\s*[\d.,]+\s+to\s+(.+?)(?:\s+from\s+your|\.|available balance|$)/i,
     /received\s+OMR\s*[\d.,]+\s+from\s+(.+?)(?:\.|available balance|$)/i,
-    /\bas\s+TRF\/([^\/\.]+)\//i,
+    /\bas\s+(?:TRF|POS|ECOM)\/([^\/\.]+)\//i,
     /\bas\s+([A-Za-z][A-Za-z &\-]{2,40}?)(?:\.|available balance|$)/i,
     /بطاقة الخصم المباشر[^.]*?في\s+(.+?)(?:\.|رصيدك|$)/,
     /^\s*[\d,]+\.\d{3}-?\s+(.+?)\s+من حسابكم/,
@@ -72,7 +73,7 @@ function summarize(raw){
     /\bis\s+credited\s+to\s+your\s+a\/c\s+\S+.*?\bfrom\s+(.+?)(?:\s+on\s+\d|\.|new available balance|$)/i,
     /(?:تحويل وارد|استلمت|تم إيداع|تم ايداع)[^.]*?من\s+(.+?)(?:\.|في حسابك|رصيدك|$)/,
     /(?:لدى|عند)\s+(.+?)(?:\.|رصيدك|الرصيد|$)/,
-    /\bat\s+([A-Za-z][A-Za-z0-9 &.\-]{2,40}?)(?:\.|available balance|balance|$)/i,
+    /\bat\s+([A-Za-z][A-Za-z0-9 &.\-]{2,40}?)(?:\s+on\s+\d|\.|avl|available balance|balance|$)/i,
   ];
   for(const p of pats){const mm=t.match(p);if(mm&&mm[1]){name=mm[1].trim();break}}
   name=name.replace(/شراء\s*(?:إلكتروني|الكتروني|إلكترون|الكترون)/g,"شراء إلكتروني").replace(/\bOM\d[A-Z0-9]*\b/gi,"").replace(/\bOMBMCT\b/gi,"").replace(/[\d]{6,}/g,"").replace(/\s{2,}/g," ").replace(/[.\s]+$/,"").slice(0,60).trim();
@@ -95,12 +96,14 @@ function summarize(raw){
 function isBankNoise(raw){
   const t=" "+String(raw||"").replace(/[٠-٩]/g,d=>"٠١٢٣٤٥٦٧٨٩".indexOf(d)).replace(/٫/g,".").replace(/٬/g,",").replace(/ـ/g,"").replace(/\s+/g," ").trim()+" ";
   const hasAmount=/(?:OMR|ر\.?\s?ع\.?|ريال)\s*[\d,.]+|[\d,]+(?:\.\d{1,3})?\s*-?\s*(?:OMR|ر\.?\s?ع|ريال)/i.test(t)||/^\s*[\d,]+\.\d{3}\s*-?\s+.+?\s+(?:لحسابكم|من حسابكم|من حسابك)/.test(t)||/(?:withdrawal|withdrawn|سحب)[^\d]{0,30}[\d,]+(?:\.\d{1,3})?/i.test(t);
-  const strongMove=/تم خصم|خصم مبلغ|تم إيداع|تم ايداع|لحسابكم|رواتب|راتب|debited|credited|\bsent\b|\breceived\b|transferred|paid OMR|deposit|withdrawal|withdrawn/i.test(t);
+  const strongMove=/تم خصم|خصم مبلغ|تم إيداع|تم ايداع|لحسابكم|رواتب|راتب|debited|credited|\bsent\b|\breceived\b|transferred|paid OMR|deposit|withdrawal|withdrawn|used for|card of a\/c|card ending|\bpos\b|point of sale|deducted|charged|عملية شراء|استخدام البطاقة|نقاط البيع/i.test(t);
   if(hasAmount&&strongMove)return false;
   const promo=/عرض خاص|عروض|تخفيض|احصل على|استمتع|لفترة محدودة|اشترك الآن|اشترك الان|صيانة|توقف الخدمة|انقطاع الخدمة|maintenance|service interruption|اكتتاب|طرح عام|IPO|كل عام وأنتم|عيد مبارك|رمضان كريم|تهنئة|رمز التحقق|رمز الدخول|OTP|one[- ]time (?:code|password)|verification code|أخبار|نشرة/i.test(t);
   if(promo)return true;
-  const weakMove=/خصم|شراء|سحب|إيداع|ايداع|cashback|purchase|salary|تحويل وارد|استلمت|withdraw|\bATM\b/i.test(t);
+  const weakMove=/خصم|شراء|سحب|إيداع|ايداع|دفع|بطاقة|cashback|purchase|salary|تحويل وارد|استلمت|withdraw|\bATM\b|\bcard\b|payment|spent/i.test(t);
   if(hasAmount&&weakMove)return false;
+  // شبكة أمان: مبلغ + مرجع حساب/بطاقة + رصيد أو تاريخ = عملية محتملة بصيغة جديدة -> مراجعة مع إشعار، لا تجاهل صامت أبدًا
+  if(hasAmount&&/a\/c|account|acct|card|حساب|بطاقة/i.test(t)&&/avl\.?\s*bal|available balance|balance|رصيد|\d{1,2}[-/]\d{1,2}[-/]\d{2,4}/i.test(t))return false;
   return true;
 }
 const HINTS=[["مواصلات",["SHELL","OMAN OIL","AL MAHA","ORPIC","PETROL","FUEL","STATION","UBER","CAREEM","TAXI","بنزين","محطة","تاكسي","وقود"]],
@@ -283,7 +286,7 @@ async scheduled(event,env,ctx){
 async fetch(req,env,ctx){
   const url=new URL(req.url);
   if(req.method==="OPTIONS")return new Response(null,{headers:corsHeaders(req)});
-  if(url.pathname==="/health")return json(req,{ok:true,service:"masroufi-bank",push:true,autoClassify:true,noiseFilter:true,budgetAlerts:true,monthlySummary:true,connectionStatus:true,bankLogos:true,allOmanBanks:true,commercialBanksOnly:true,favoriteBanks:true,atmWithdrawal:true});
+  if(url.pathname==="/health")return json(req,{ok:true,service:"masroufi-bank",push:true,autoClassify:true,noiseFilter:true,budgetAlerts:true,monthlySummary:true,connectionStatus:true,bankLogos:true,allOmanBanks:true,commercialBanksOnly:true,favoriteBanks:true,atmWithdrawal:true,cardPurchase:true});
   const key=url.searchParams.get("key")||"";
   if(key.length<32)return json(req,{error:"unauthorized"},401);
   const id=await sha(key);

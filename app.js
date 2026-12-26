@@ -2,7 +2,7 @@
 const SB_URL="https://vpsoxbvafsmbphuszxnt.supabase.co";
 const SB_KEY="sb_publishable_MPCLUT72GUEjpXeV91x0Ow_rPvBAIwT";
 const WORKER="https://masroufi-bank.turki-k69.workers.dev";
-const VERSION="20261226-4";
+const VERSION="20261226-5";
 const VAPID_PUBLIC="BGsPMFMtajwctzBI3wVw8QYs5CYjWfRlSvvNnhDvV9P9KYs0alsWf_HE1CiSIBCIk3OWd07jQOf73M1S0yVz8YA";
 const $=s=>document.querySelector(s);
 const esc=s=>String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
@@ -178,7 +178,7 @@ function detectBank(text){
   if(/العز الإسلامي|alizz|al izz/i.test(t))return "alizz";
   if(/بنك ظفار|bank ?dhofar/i.test(t))return "dhofar";
   if(/البنك الأهلي|ahli ?bank/i.test(t))return "ahli";
-  if(/بنك مسقط|bank\s?muscat|OMBMCT|you have (?:sent|received|withdrawn)|is credited to your a\/c|new available balance/i.test(t))return "bankmuscat";
+  if(/بنك مسقط|bank\s?muscat|OMBMCT|you have (?:sent|received|withdrawn)|is credited to your a\/c|new available balance|card of a\/c|avl\.?\s*bal|withdrawn from your a\/c/i.test(t))return "bankmuscat";
   if(/صحار|sohar|MIN BAL CHRG|\bas TRF\/|\bCREDITED\b.*?available balance|debited.*?available balance/i.test(t))return "sohar";
   if(/البنك الوطني|\bNBO\b|تم خصم\s*OMR|تم إيداع\s*OMR|تم ايداع\s*OMR|رصيدك الآن\s*OMR/i.test(t))return "nbo";
   if(/عمان العربي|oman arab|لحسابكم|من حسابكم|بطاقة الخصم المباشر|شراء\s*(?:إلكتروني|الكتروني|إلكترون|الكترون)/i.test(t))return "oab";
@@ -353,7 +353,7 @@ async function enterRecovery(){
 function renderRecovery(){
   $("#bottomNav").hidden=true;
   const name=session?.user?.user_metadata?.username||"";
-  $("#app").innerHTML=`<div class="auth"><div class="auth-hero"><img class="brand-mark" src="icon-symbol-512.png?v=20261226-4" alt="مصروفي"><h1>مصروفي</h1><p>استعادة كلمة المرور</p></div>
+  $("#app").innerHTML=`<div class="auth"><div class="auth-hero"><img class="brand-mark" src="icon-symbol-512.png?v=20261226-5" alt="مصروفي"><h1>مصروفي</h1><p>استعادة كلمة المرور</p></div>
   <div class="card">
   <p style="line-height:1.9;font-weight:600;color:var(--muted)">${name?`أهلًا <b>${esc(name)}</b>، `:""}ضع كلمة مرور جديدة من اختيارك، وبعد حفظها تدخل حسابك مباشرة وبياناتك كما هي.</p>
   <label>كلمة المرور الجديدة</label><input id="recPass" type="password" autocomplete="new-password" placeholder="٦ أحرف على الأقل">
@@ -497,12 +497,14 @@ function guessCat(text){const up=(text||"").toUpperCase();for(const[c,ks]of HINT
 function isBankNoise(text){
   const t=" "+String(text||"").replace(/[٠-٩]/g,d=>"٠١٢٣٤٥٦٧٨٩".indexOf(d)).replace(/ـ/g,"").replace(/\s+/g," ").trim()+" ";
   const hasAmount=/(?:OMR|ر\.?\s?ع\.?|ريال)\s*[\d,.]+|[\d,]+(?:\.\d{1,3})?\s*-?\s*(?:OMR|ر\.?\s?ع|ريال)/i.test(t)||/^\s*[\d,]+\.\d{3}\s*-?\s+.+?\s+(?:لحسابكم|من حسابكم|من حسابك)/.test(t)||/(?:withdrawal|withdrawn|سحب)[^\d]{0,30}[\d,]+(?:\.\d{1,3})?/i.test(t);
-  const strongMove=/تم خصم|خصم مبلغ|تم إيداع|تم ايداع|لحسابكم|رواتب|راتب|debited|credited|\bsent\b|\breceived\b|transferred|paid OMR|deposit|withdrawal|withdrawn/i.test(t);
+  const strongMove=/تم خصم|خصم مبلغ|تم إيداع|تم ايداع|لحسابكم|رواتب|راتب|debited|credited|\bsent\b|\breceived\b|transferred|paid OMR|deposit|withdrawal|withdrawn|used for|card of a\/c|card ending|\bpos\b|point of sale|deducted|charged|عملية شراء|استخدام البطاقة|نقاط البيع/i.test(t);
   if(hasAmount&&strongMove)return false;
   const promo=/عرض خاص|عروض|تخفيض|احصل على|استمتع|لفترة محدودة|اشترك الآن|اشترك الان|صيانة|توقف الخدمة|انقطاع الخدمة|maintenance|service interruption|اكتتاب|طرح عام|IPO|كل عام وأنتم|عيد مبارك|رمضان كريم|تهنئة|رمز التحقق|رمز الدخول|OTP|one[- ]time (?:code|password)|verification code|أخبار|نشرة/i.test(t);
   if(promo)return true;
-  const weakMove=/خصم|شراء|سحب|إيداع|ايداع|cashback|purchase|salary|تحويل وارد|استلمت|withdraw|\bATM\b/i.test(t);
+  const weakMove=/خصم|شراء|سحب|إيداع|ايداع|دفع|بطاقة|cashback|purchase|salary|تحويل وارد|استلمت|withdraw|\bATM\b|\bcard\b|payment|spent/i.test(t);
   if(hasAmount&&weakMove)return false;
+  // شبكة أمان: مبلغ + مرجع حساب/بطاقة + رصيد أو تاريخ = عملية محتملة بصيغة جديدة -> مراجعة مع إشعار، لا تجاهل صامت أبدًا
+  if(hasAmount&&/a\/c|account|acct|card|حساب|بطاقة/i.test(t)&&/avl\.?\s*bal|available balance|balance|رصيد|\d{1,2}[-/]\d{1,2}[-/]\d{2,4}/i.test(t))return false;
   return true; // لا مبلغ حركة واضح -> ليست عملية
 }
 const normMerchant=s=>String(s||"").toUpperCase().replace(/[^\p{L}\p{N} ]/gu," ").replace(/\s+/g," ").trim();
@@ -577,7 +579,7 @@ function parseBank(text){
     // عمان العربي خصم: مبلغ أول الرسالة بشرطة لاحقة ثم الجهة ثم «من حسابكم» (بلا عملة)
     new RegExp("^\\s*("+NUM+")\\s*-\\s+"),
     new RegExp("^\\s*("+NUM+")\\s+.+?\\s+من حسابكم"),
-    new RegExp("(?:خصم|شراء|دفع|سحب|مبلغ|debit(?:ed)?|purchase|pos|amount|withdrawal|withdrawn|withdraw)[:\\s]*(?:OMR|ر\\.?\\s?ع\\.?)?\\s*("+NUM+")-?","i")];
+    new RegExp("(?:خصم|شراء|دفع|سحب|مبلغ|debit(?:ed)?|purchase|used for|pos|amount|withdrawal|withdrawn|withdraw)[:\\s]*(?:OMR|ر\\.?\\s?ع\\.?)?\\s*("+NUM+")-?","i")];
   for(const p of amtPats){m=tNoBal.match(p);if(m){amount=parseFloat(m[1].replace(/,/g,""));break}}
   let date=today();
   const mkDate=(y,mo,d)=>{y=+y;mo=+mo;d=+d;if(mo<1||mo>12||d<1||d>31)return null;return y+"-"+String(mo).padStart(2,"0")+"-"+String(d).padStart(2,"0")};
@@ -599,7 +601,7 @@ function parseBank(text){
     /\breceived\s+(?:OMR\s*)?[\d,]+(?:\.\d{1,3})?\s+from\s+([A-Za-z\u0621-\u064A][A-Za-z0-9\u0621-\u064A &.\-]{1,40}?)(?=\s+to\s+your|\s+in\s+your|\s+using|\s+on\s+\d|\.|,|$)/i,
     /(?:transferred|paid)\s+(?:OMR\s*)?[\d,]+(?:\.\d{1,3})?\s+to\s+([A-Za-z\u0621-\u064A][A-Za-z0-9\u0621-\u064A &.\-]{1,40}?)(?=\s+from|\s+using|\.|,|$)/i,
     // صحار الدولي: as TRF/NAME/refs أو as MIN BAL CHRG
-    /\bas\s+(?:TRF\/)?([A-Za-z\u0621-\u064A][A-Za-z0-9\u0621-\u064A &.\-]{1,40}?)(?=\/|\.|,|$)/i,
+    /\bas\s+(?:TRF\/|POS\/|ECOM\/)?([A-Za-z\u0621-\u064A][A-Za-z0-9\u0621-\u064A &.\-]{1,40}?)(?=\/|\.|,|$)/i,
     // عمان العربي إيداع: مبلغ ثم الجهة ثم «لحسابكم»
     /^\s*[\d,.]+\s+(.+?)\s+لحسابكم/,
     // عمان العربي خصم: مبلغ ثم الجهة ثم «من حسابكم» (مثل شراءالكترون)
@@ -618,7 +620,7 @@ function parseBank(text){
     .replace(/^(?:تحويل(?:\s+وارد)?|إيداع|ايداع)\s+من\s+/,"").replace(/^من\s+/,"")
     .replace(/\s+في\s+(?:حسابك|حسابكم|حسابي).*$/,"").replace(/\s+في\s+\d.*$/,"").trim();
   const transfer=isAtmWithdrawal(text);
-  const expense=transfer||/\bsent\b|\bdebited?\b|\bpurchase\b|خصم|شراء|سحب|حوّلت|حولت|أرسلت|ارسلت/i.test(t);
+  const expense=transfer||/\bsent\b|\bdebited?\b|\bpurchase\b|used for|\bpos\b|deducted|charged|خصم|شراء|سحب|دفع|استخدام البطاقة|عملية شراء|حوّلت|حولت|أرسلت|ارسلت/i.test(t);
   const income=!expense&&/إيداع|ايداع|راتب|رواتب|لحسابكم|cashback|credited|deposit|salary|تحويل وارد|أُضيف|اضيف|\breceived\b|استلمت|وارد/i.test(t);
   if(transfer)merchant=TRANSFER_CAT;
   return{amount,merchant,date,balance,bank:detectBank(text),transfer,type:income?"income":"expense",typeKnown:expense||income,category:transfer?TRANSFER_CAT:income?"دخل":guessCat(merchant+" "+t)};
@@ -646,7 +648,7 @@ async function addPendingFromText(text,source,decision){
 
 /* ---------- العرض ---------- */
 function topBar(title,sub){
-  return `<div class="topbar"><div class="brand"><img class="brand-mark" src="icon-symbol-512.png?v=20261226-4" alt="مصروفي"><div><h1>${esc(title)}</h1><small>${esc(sub||"")}</small></div></div>
+  return `<div class="topbar"><div class="brand"><img class="brand-mark" src="icon-symbol-512.png?v=20261226-5" alt="مصروفي"><div><h1>${esc(title)}</h1><small>${esc(sub||"")}</small></div></div>
   <button class="icon-btn" data-act="review" aria-label="بانتظار المراجعة" style="color:var(--deep)">${icon("bell")}${pending.length?`<span class="badge">${pending.length}</span>`:""}</button></div>`;
 }
 function txRow(t){
@@ -965,7 +967,7 @@ function renderSettings(){
 }
 function renderConfirmEmail(email){
   $("#bottomNav").hidden=true;
-  $("#app").innerHTML=`<div class="auth"><div class="auth-hero"><img class="brand-mark" src="icon-symbol-512.png?v=20261226-4" alt="مصروفي"><h1>مصروفي</h1><p>تأكيد البريد الإلكتروني</p></div>
+  $("#app").innerHTML=`<div class="auth"><div class="auth-hero"><img class="brand-mark" src="icon-symbol-512.png?v=20261226-5" alt="مصروفي"><h1>مصروفي</h1><p>تأكيد البريد الإلكتروني</p></div>
   <div class="card">
   <div class="info" style="line-height:1.9;text-align:start">أرسلنا رابط التأكيد إلى بريدك <b dir="ltr">${esc(email)}</b>، افتحه ثم سجّل دخولك. إن لم تجد الرسالة ابحث في «البريد غير المرغوب».</div>
   <div id="confirmMsg"></div>
@@ -986,7 +988,7 @@ function renderConfirmEmail(email){
   };
 }
 function renderAuth(){
-  $("#app").innerHTML=`<div class="auth"><div class="auth-hero"><img class="brand-mark" src="icon-symbol-512.png?v=20261226-4" alt="مصروفي"><h1>مصروفي</h1><p>مصروفاتك مرتبة، ورسائل بنكك تُسجَّل عنك</p></div>
+  $("#app").innerHTML=`<div class="auth"><div class="auth-hero"><img class="brand-mark" src="icon-symbol-512.png?v=20261226-5" alt="مصروفي"><h1>مصروفي</h1><p>مصروفاتك مرتبة، ورسائل بنكك تُسجَّل عنك</p></div>
   <div class="card"><div class="seg"><button id="tabLogin" class="on-inc">تسجيل الدخول</button><button id="tabSignup">حساب جديد</button></div>
   <label id="authUserLabel">اسم المستخدم أو البريد الإلكتروني</label><input id="authUser" autocomplete="username" placeholder="اسمك أو بريدك">
   <div id="emailRow" hidden><label>البريد الإلكتروني</label><input id="authEmail" type="email" autocomplete="email" inputmode="email" dir="ltr" style="text-align:left" placeholder="name@example.com">
