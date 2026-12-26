@@ -188,3 +188,9 @@ label{display:block;font-weight:700;margin:14px 0 7px;color:var(--deep)}
 .bank-chip img{width:24px;height:24px;object-fit:contain;display:block;background:#fff;border-radius:7px;padding:1px}
 .bank-chip svg{width:18px;height:18px}
 @media (max-width:380px){.bank-grid{grid-template-columns:repeat(3,1fr)}.bank-pick{font-size:11.5px}.bank-pick img{width:38px;height:38px}}
+
+.bank-note{display:block;font-size:10.5px;font-weight:700;color:var(--muted);line-height:1.4}
+.bank-pick.on .bank-note{color:var(--emerald)}
+.bank-add{border-style:dashed;color:var(--emerald)}
+.bank-add svg{color:var(--emerald)}
+.fav-hint{margin:4px 2px 8px}

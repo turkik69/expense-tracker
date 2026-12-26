@@ -2,7 +2,7 @@
 const SB_URL="https://vpsoxbvafsmbphuszxnt.supabase.co";
 const SB_KEY="sb_publishable_MPCLUT72GUEjpXeV91x0Ow_rPvBAIwT";
 const WORKER="https://masroufi-bank.turki-k69.workers.dev";
-const VERSION="20261226-1";
+const VERSION="20261226-3";
 const VAPID_PUBLIC="BGsPMFMtajwctzBI3wVw8QYs5CYjWfRlSvvNnhDvV9P9KYs0alsWf_HE1CiSIBCIk3OWd07jQOf73M1S0yVz8YA";
 const $=s=>document.querySelector(s);
 const esc=s=>String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
@@ -113,6 +113,42 @@ const BANKS=[
 const bankName=id=>(BANKS.find(b=>b.id===id)||{}).name||"";
 const bankShort=id=>(BANKS.find(b=>b.id===id)||{}).short||bankName(id);
 const bankLogo=id=>(window.BANK_LOGOS||{})[id]||"";
+/* البنوك التجارية فقط هي القابلة للاختيار في «بنوكي» (محلية تجارية + إسلامية تجارية ونوافذها).
+   بقية البنوك (متخصصة/استثمار/فروع أجنبية) تبقى في BANKS لعرض شعارات عمليات قديمة موسومة بها فقط. */
+const COMMERCIAL_BANKS=["bankmuscat","oab","nbo","sohar","dhofar","ahli","nizwa","alizz","meethaq","muzn","soharislamic","maisarah","ahliislamic"];
+const isCommercialBank=id=>COMMERCIAL_BANKS.includes(id);
+const commercialBanks=()=>COMMERCIAL_BANKS.map(id=>BANKS.find(b=>b.id===id)).filter(Boolean);
+/* «بنوكي»: قائمة المستخدم المفضلة — تُحفظ محليًا وفي صف مخفي بحسابه (presets) كخريطة البنوك */
+let favBanks=null;try{const f=JSON.parse(localStorage.getItem("masroufi_fav_banks")||"null");if(Array.isArray(f))favBanks=f.filter(isCommercialBank)}catch(e){}
+let favBanksRow=null;
+const FAV_BANKS_LABEL="__masroufi_fav_banks__";
+const favBankList=()=>commercialBanks().filter(b=>(favBanks||[]).includes(b.id));
+async function saveFavBanks(){
+  try{localStorage.setItem("masroufi_fav_banks",JSON.stringify(favBanks||[]))}catch(e){}
+  if(!session)return;
+  try{
+    const payload={label:FAV_BANKS_LABEL,category:"__bank__",icon:JSON.stringify(favBanks||[]),user_id:userId};
+    if(favBanksRow&&favBanksRow.id)await sb("/rest/v1/presets?id=eq."+favBanksRow.id,{method:"PATCH",body:JSON.stringify({icon:payload.icon})});
+    else{const r=await sb("/rest/v1/presets",{method:"POST",headers:{Prefer:"return=representation"},body:JSON.stringify(payload)});if(r&&r[0])favBanksRow=r[0]}
+  }catch(e){}
+}
+async function toggleFavBank(id){
+  if(!isCommercialBank(id))return;
+  favBanks=favBanks||[];
+  favBanks=favBanks.includes(id)?favBanks.filter(x=>x!==id):[...favBanks,id];
+  await saveFavBanks();
+}
+/* أول مرة: البنوك التجارية المستعملة فعلًا في عملياته تصبح مفضلة تلقائيًا حتى لا يختفي ما يستعمله؛
+   وإن لم يستعمل أي بنك بعد تبقى القائمة فارغة ويُوجَّه لاختيار بنوكه بنفسه — لا زرع صامت. */
+function seedFavBanksFromUse(){
+  if(favBanks!==null)return false;
+  const used=new Set();
+  for(const t of txs){const b=txBank(t);if(isCommercialBank(b))used.add(b)}
+  for(const b of Object.values(bankMap))if(isCommercialBank(b))used.add(b);
+  for(const p of pending){const b=p.bank||detectBank(p.raw||"");if(isCommercialBank(b))used.add(b)}
+  favBanks=COMMERCIAL_BANKS.filter(id=>used.has(id));
+  return used.size>0;
+}
 function bankTile(id,sm){
   if(bankLogo(id))return `<span class="tile bank-tile${sm?" sm":""}" title="${esc(bankName(id))}"><img src="${bankLogo(id)}" alt="${esc(bankName(id))}"></span>`;
   if(id==="cash")return tileIcon("wallet","#f1ead9","#96690f",sm);
@@ -131,19 +167,6 @@ function detectBank(text){
   if(/العز الإسلامي|alizz|al izz/i.test(t))return "alizz";
   if(/بنك ظفار|bank ?dhofar/i.test(t))return "dhofar";
   if(/البنك الأهلي|ahli ?bank/i.test(t))return "ahli";
-  if(/بنك الإسكان|oman housing bank/i.test(t))return "housing";
-  if(/بنك التنمية|development bank|oman development bank/i.test(t))return "development";
-  if(/بنك الاستثمار العماني|oman investment bank/i.test(t))return "oib";
-  if(/أبوظبي الأول|first abu dhabi|\bFAB\b/i.test(t))return "fab";
-  if(/قطر الوطني|qatar national|\bQNB\b/i.test(t))return "qnb";
-  if(/بنك المشرق|mashreq/i.test(t))return "mashreq";
-  if(/إتش إس بي سي|\bHSBC\b/i.test(t))return "hsbc";
-  if(/ستاندرد تشارترد|standard chartered/i.test(t))return "stanchart";
-  if(/الخليج الدولي|gulf international/i.test(t))return "gib";
-  if(/بنك بيروت|bank of beirut/i.test(t))return "beirut";
-  if(/ستيت بنك|state bank of india|\bSBI\b/i.test(t))return "sbi";
-  if(/ملي إيران|bank melli/i.test(t))return "melli";
-  if(/صادرات إيران|bank saderat/i.test(t))return "saderat";
   if(/بنك مسقط|bank\s?muscat|OMBMCT|you have (?:sent|received)|is credited to your a\/c|new available balance/i.test(t))return "bankmuscat";
   if(/صحار|sohar|MIN BAL CHRG|\bas TRF\/|\bCREDITED\b[^.]*available balance|debited[^.]*available balance/i.test(t))return "sohar";
   if(/البنك الوطني|\bNBO\b|تم خصم\s*OMR|تم إيداع\s*OMR|تم ايداع\s*OMR|رصيدك الآن\s*OMR/i.test(t))return "nbo";
@@ -189,13 +212,39 @@ async function patchTx(id,patch,bank){
   if(!done)await sb("/rest/v1/transactions?id=eq."+id,{method:"PATCH",body:JSON.stringify(patch)});
   if(bank!==undefined)await setTxBank(id,bank);
 }
+function bankPickBtn(b,sel,act,extra,note){
+  return `<button type="button" class="bank-pick ${sel===b.id?"on":""}" data-act="${act}" data-id="${b.id}" ${extra||""} aria-label="${esc(b.name)}">${bankLogo(b.id)?`<img src="${bankLogo(b.id)}" alt="">`:icon("wallet")}<span>${esc(b.name)}${note?`<small class="bank-note">${note}</small>`:""}</span></button>`;
+}
 function bankPicker(sel,act,extra){
-  let lastGroup="",html="";
-  for(const b of BANKS){
-    if(b.group!==lastGroup){if(lastGroup)html+="</div>";html+=`<div class="bank-group-head">${esc(b.group)}</div><div class="bank-grid">`;lastGroup=b.group}
-    html+=`<button type="button" class="bank-pick ${sel===b.id?"on":""}" data-act="${act}" data-id="${b.id}" ${extra||""} aria-label="${esc(b.name)}">${bankLogo(b.id)?`<img src="${bankLogo(b.id)}" alt="">`:icon("wallet")}<span>${esc(b.name)}</span></button>`;
+  const favs=favBankList();
+  let html="";
+  if(!favs.length)html+=`<p class="hint fav-hint">لم تختر بنوكك بعد. اضغط «إضافة بنك» واختر البنوك التجارية التي تستعملها لتظهر هنا دائمًا.</p>`;
+  html+=`<div class="bank-grid">`;
+  for(const b of favs)html+=bankPickBtn(b,sel,act,extra);
+  // عملية موسومة ببنك خارج المفضلة (أو مكتشف من رسالة): يبقى ظاهرًا ومختارًا حتى لا تضيع نسبته
+  if(sel&&sel!=="cash"&&!(favBanks||[]).includes(sel)){
+    const b=BANKS.find(x=>x.id===sel);
+    if(b)html+=bankPickBtn(b,sel,act,extra,"خارج بنوكك");
   }
+  html+=bankPickBtn(BANKS.find(b=>b.id==="cash"),sel,act,extra);
+  html+=`<button type="button" class="bank-pick bank-add" data-act="openFavBanks" aria-label="إضافة بنك إلى بنوكك">${icon("plus")}<span>إضافة بنك</span></button>`;
   return html+"</div>";
+}
+/* شاشة «بنوكي»: كل البنوك التجارية في عُمان، يضغط المستخدم ما يستعمله فيدخل مفضلته */
+let favBanksReturn=null;
+function openFavBanks(){
+  const favs=favBanks||[];
+  let lastGroup="",grid="";
+  for(const b of commercialBanks()){
+    const g=b.group==="بنوك إسلامية ونوافذها"?b.group:"بنوك تجارية";
+    if(g!==lastGroup){if(lastGroup)grid+="</div>";grid+=`<div class="bank-group-head">${esc(g)}</div><div class="bank-grid">`;lastGroup=g}
+    const on=favs.includes(b.id);
+    grid+=`<button type="button" class="bank-pick ${on?"on":""}" data-act="toggleFavBank" data-id="${b.id}" aria-pressed="${on}" aria-label="${esc(b.name)}">${bankLogo(b.id)?`<img src="${bankLogo(b.id)}" alt="">`:icon("wallet")}<span>${esc(b.name)}<small class="bank-note">${on?"في بنوكك ✓":"اضغط للإضافة"}</small></span></button>`;
+  }
+  grid+="</div>";
+  openSheet(`<h2>بنوكي</h2><p class="hint">اختر البنوك التجارية التي تستعملها في عُمان، وستظهر وحدها عند إدخال أي عملية وفلترتها. اضغط البنك مرة أخرى لإزالته من قائمتك.</p>
+  ${grid}
+  <button class="primary" data-act="closeFavBanks">تم</button>`);
 }
 function bankTotals(list){
   const m={};
@@ -204,9 +253,12 @@ function bankTotals(list){
   return BANKS.map(b=>m[b.id]).filter(Boolean);
 }
 function bankCard(list,title){
-  const rows=bankTotals(list);if(!rows.length)return "";
+  const totals=Object.fromEntries(bankTotals(list).map(r=>[r.id,r]));
+  const ids=[...favBankList().map(b=>b.id),...Object.keys(totals).filter(id=>!(favBanks||[]).includes(id))];
+  if(!ids.length)return `<div class="section-head"><h2>${title}</h2></div><div class="card"><p class="hint fav-hint" style="margin:0 0 10px">لم تختر بنوكك بعد. اختر البنوك التجارية التي تستعملها ليظهر صرف كل حساب هنا.</p><button class="ghost" data-act="openFavBanks" style="margin:0">إضافة بنك</button></div>`;
+  const rows=ids.map(id=>totals[id]||{id,expense:0,income:0,count:0});
   const max=Math.max(...rows.map(r=>r.expense),1);
-  return `<div class="section-head"><h2>${title}</h2></div><div class="card">${rows.map(r=>`<div class="bar-row"><div class="bar-top">${bankTile(r.id,1)}<b>${esc(bankShort(r.id))}</b><span>${fmt(r.expense)} ر.ع مصروف${r.income?" · +"+fmt(r.income)+" دخل":""}</span></div><div class="bar"><i style="width:${r.expense/max*100}%;background:var(--emerald)"></i></div></div>`).join("")}</div>`;
+  return `<div class="section-head"><h2>${title}</h2><button class="link" data-act="openFavBanks">بنوكي</button></div><div class="card">${rows.map(r=>`<div class="bar-row"><div class="bar-top">${bankTile(r.id,1)}<b>${esc(bankShort(r.id))}</b><span>${fmt(r.expense)} ر.ع مصروف${r.income?" · +"+fmt(r.income)+" دخل":""}</span></div><div class="bar"><i style="width:${r.expense/max*100}%;background:var(--emerald)"></i></div></div>`).join("")}</div>`;
 }
 
 /* ---------- الحالة ---------- */
@@ -287,7 +339,7 @@ async function enterRecovery(){
 function renderRecovery(){
   $("#bottomNav").hidden=true;
   const name=session?.user?.user_metadata?.username||"";
-  $("#app").innerHTML=`<div class="auth"><div class="auth-hero"><img class="brand-mark" src="icon-symbol-512.png?v=20261226-1" alt="مصروفي"><h1>مصروفي</h1><p>استعادة كلمة المرور</p></div>
+  $("#app").innerHTML=`<div class="auth"><div class="auth-hero"><img class="brand-mark" src="icon-symbol-512.png?v=20261226-3" alt="مصروفي"><h1>مصروفي</h1><p>استعادة كلمة المرور</p></div>
   <div class="card">
   <p style="line-height:1.9;font-weight:600;color:var(--muted)">${name?`أهلًا <b>${esc(name)}</b>، `:""}ضع كلمة مرور جديدة من اختيارك، وبعد حفظها تدخل حسابك مباشرة وبياناتك كما هي.</p>
   <label>كلمة المرور الجديدة</label><input id="recPass" type="password" autocomplete="new-password" placeholder="٦ أحرف على الأقل">
@@ -347,8 +399,11 @@ async function loadAll(){
   cats=c||[];archives=ar||[];txs=t||[];
   const allPresets=p||[];
   bankMapRow=allPresets.find(x=>x.label===BANK_MAP_LABEL)||null;
-  presets=allPresets.filter(x=>x.label!==BANK_MAP_LABEL);
+  favBanksRow=allPresets.find(x=>x.label===FAV_BANKS_LABEL)||null;
+  presets=allPresets.filter(x=>x.label!==BANK_MAP_LABEL&&x.label!==FAV_BANKS_LABEL);
   if(bankMapRow&&bankMapRow.icon){try{bankMap={...JSON.parse(bankMapRow.icon),...bankMap}}catch(e){}}
+  if(favBanksRow&&favBanksRow.icon){try{const f=JSON.parse(favBanksRow.icon);if(Array.isArray(f))favBanks=f.filter(isCommercialBank)}catch(e){}}
+  if(seedFavBanksFromUse())await saveFavBanks();
   if(!cats.length){
     const seed=[["بقالة",150],["مواصلات",80],["سكن",170],["ترفيه",100],["فواتير",60],["مطاعم ومقاهي",40],["أخرى",50]].map((x,i)=>({name:x[0],limit_amount:x[1],sort_order:i,user_id:userId}));
     cats=await sb("/rest/v1/categories",{method:"POST",headers:{Prefer:"return=representation"},body:JSON.stringify(seed)})||[];
@@ -562,7 +617,7 @@ async function addPendingFromText(text,source,decision){
 
 /* ---------- العرض ---------- */
 function topBar(title,sub){
-  return `<div class="topbar"><div class="brand"><img class="brand-mark" src="icon-symbol-512.png?v=20261226-1" alt="مصروفي"><div><h1>${esc(title)}</h1><small>${esc(sub||"")}</small></div></div>
+  return `<div class="topbar"><div class="brand"><img class="brand-mark" src="icon-symbol-512.png?v=20261226-3" alt="مصروفي"><div><h1>${esc(title)}</h1><small>${esc(sub||"")}</small></div></div>
   <button class="icon-btn" data-act="review" aria-label="بانتظار المراجعة" style="color:var(--deep)">${icon("bell")}${pending.length?`<span class="badge">${pending.length}</span>`:""}</button></div>`;
 }
 function txRow(t){
@@ -600,6 +655,7 @@ function renderHome(){
   </section>
   ${pending.length?`<button class="card review-card" data-act="review" style="width:100%;text-align:start;display:flex;gap:13px;align-items:center">${tileIcon("msg","#fdf0d5","#96690f")}<span style="flex:1"><b>${pending.length} عملية من رسائل البنك بانتظار مراجعتك</b><br><small style="color:var(--muted);font-weight:700">راجعها وعدّل العنصر ثم اعتمدها</small></span>${icon("check")}</button>`:""}
   ${(()=>{const hot=budgetRows(curMonth()).filter(r=>r.pct>=80);return hot.length?`<button class="card budget-alert-card" data-act="nav" data-id="budget" style="width:100%;text-align:start;display:flex;gap:13px;align-items:center">${tileIcon("bell","#fdf0d5","#96690f")}<span style="flex:1"><b>تنبيه ميزانية: ${hot.map(r=>"«"+esc(r.name)+"» "+fmt0(r.pct)+"٪").join("، ")}</b><br><small style="color:var(--muted);font-weight:700">اضغط لمراجعة حدودك والمتبقي لكل تصنيف</small></span></button>`:""})()}
+  ${!(favBanks||[]).length?`<button class="card review-card" data-act="openFavBanks" style="width:100%;text-align:start;display:flex;gap:13px;align-items:center">${tileIcon("bank","#e8eefc","#3b62c4")}<span style="flex:1"><b>اختر بنوكك</b><br><small style="color:var(--muted);font-weight:700">أضف البنوك التجارية التي تستعملها لتظهر وحدها عند إدخال عملياتك</small></span>${icon("plus")}</button>`:""}
   <button class="card summary-entry" data-act="openSummary" style="width:100%;text-align:start;display:flex;gap:13px;align-items:center">${tileIcon("chart","#e2f5ea","#159a6c")}<span style="flex:1"><b>ملخص الشهر</b><br><small style="color:var(--muted);font-weight:700">دخلك ومصروفك وأعلى تصنيفاتك مقارنة بالشهر الماضي</small></span><b style="color:var(--emerald)">افتح</b></button>
   <div class="section-head"><h2>إضافة سريعة</h2><button class="link" data-act="paste">لصق رسالة بنك</button></div>
   <div class="quick-grid">${presets.slice(0,8).map(p=>`<button class="quick" data-act="preset" data-id="${p.id}">${tile(p.label)}${esc(p.label)}</button>`).join("")}</div>
@@ -623,7 +679,7 @@ function renderTxs(){
   <div class="search-wrap">${icon("search")}<input id="searchInput" placeholder="ابحث بالعنصر أو التصنيف…" value="${esc(searchQ)}"></div>
   <div class="chips">${["الكل","مصروف","دخل"].map(x=>`<button class="chip ${filterType===x?"on":""}" data-act="ftype" data-id="${x}">${x}</button>`).join("")}
   ${cats.map(c=>`<button class="chip ${filterCat===c.name?"on":""}" data-act="fcat" data-id="${esc(c.name)}">${esc(c.name)}</button>`).join("")}</div>
-  <div class="chips bank-chips">${BANKS.map(b=>`<button class="chip bank-chip ${filterBank===b.id?"on":""}" data-act="fbank" data-id="${b.id}">${bankLogo(b.id)?`<img src="${bankLogo(b.id)}" alt="">`:icon("wallet")}${esc(b.name)}</button>`).join("")}</div>
+  <div class="chips bank-chips">${[...favBankList(),...(filterBank!=="الكل"&&filterBank!=="cash"&&!(favBanks||[]).includes(filterBank)?[BANKS.find(b=>b.id===filterBank)].filter(Boolean):[]),BANKS.find(b=>b.id==="cash")].map(b=>`<button class="chip bank-chip ${filterBank===b.id?"on":""}" data-act="fbank" data-id="${b.id}">${bankLogo(b.id)?`<img src="${bankLogo(b.id)}" alt="">`:icon("wallet")}${esc(b.name)}</button>`).join("")}<button class="chip bank-chip" data-act="openFavBanks">${icon("plus")}إضافة بنك</button></div>
   ${html||`<div class="card empty">${tileIcon("search","#f1ead9","#96690f")}لا عمليات مطابقة</div>`}</div>`;
   const si=$("#searchInput");si.addEventListener("input",()=>{searchQ=si.value;const pos=si.selectionStart;renderTxs();const n=$("#searchInput");n.focus();n.setSelectionRange(pos,pos)});
 }
@@ -831,6 +887,10 @@ async function restoreBankLink(raw){
 function renderSettings(){
   const url=WORKER+"/inbox?key="+bankSecret();
   $("#app").innerHTML=`<div class="screen">${topBar("الإعدادات",username)}
+  <div class="card"><div class="section-head" style="margin-top:0"><h2>بنوكي</h2></div>
+  <p style="line-height:1.9;font-weight:600;color:var(--muted)">قائمتك المفضلة من البنوك التجارية في عُمان. ما تختاره هنا يظهر وحده عند إدخال العمليات وفلترتها وحسب الحساب.</p>
+  ${favBankList().length?`<div class="chips bank-chips" style="margin:6px 0">${favBankList().map(b=>`<span class="chip bank-chip on">${bankLogo(b.id)?`<img src="${bankLogo(b.id)}" alt="">`:""}${esc(b.name)}</span>`).join("")}</div>`:`<p class="hint fav-hint">لم تختر أي بنك بعد.</p>`}
+  <button class="ghost" data-act="openFavBanks">إضافة / تعديل بنوكي</button></div>
   <div class="card"><div class="section-head" style="margin-top:0"><h2>رسائل البنك التلقائية</h2></div>
   <p style="line-height:1.9;font-weight:600;color:var(--muted)">آيفون يمنع قراءة رسائل SMS من التطبيقات، فالحل أتمتة «الاختصارات» مرة واحدة: عند وصول رسالة من بنكك ترسلها لمصروفي فيسجل الواضحة في مكانها الصحيح ويترك المبهمة بانتظار مراجعتك، ويتجاهل الإعلانات والتنبيهات.</p>
   <ol class="steps">
@@ -874,7 +934,7 @@ function renderSettings(){
 }
 function renderConfirmEmail(email){
   $("#bottomNav").hidden=true;
-  $("#app").innerHTML=`<div class="auth"><div class="auth-hero"><img class="brand-mark" src="icon-symbol-512.png?v=20261226-1" alt="مصروفي"><h1>مصروفي</h1><p>تأكيد البريد الإلكتروني</p></div>
+  $("#app").innerHTML=`<div class="auth"><div class="auth-hero"><img class="brand-mark" src="icon-symbol-512.png?v=20261226-3" alt="مصروفي"><h1>مصروفي</h1><p>تأكيد البريد الإلكتروني</p></div>
   <div class="card">
   <div class="info" style="line-height:1.9;text-align:start">أرسلنا رابط التأكيد إلى بريدك <b dir="ltr">${esc(email)}</b>، افتحه ثم سجّل دخولك. إن لم تجد الرسالة ابحث في «البريد غير المرغوب».</div>
   <div id="confirmMsg"></div>
@@ -895,7 +955,7 @@ function renderConfirmEmail(email){
   };
 }
 function renderAuth(){
-  $("#app").innerHTML=`<div class="auth"><div class="auth-hero"><img class="brand-mark" src="icon-symbol-512.png?v=20261226-1" alt="مصروفي"><h1>مصروفي</h1><p>مصروفاتك مرتبة، ورسائل بنكك تُسجَّل عنك</p></div>
+  $("#app").innerHTML=`<div class="auth"><div class="auth-hero"><img class="brand-mark" src="icon-symbol-512.png?v=20261226-3" alt="مصروفي"><h1>مصروفي</h1><p>مصروفاتك مرتبة، ورسائل بنكك تُسجَّل عنك</p></div>
   <div class="card"><div class="seg"><button id="tabLogin" class="on-inc">تسجيل الدخول</button><button id="tabSignup">حساب جديد</button></div>
   <label id="authUserLabel">اسم المستخدم أو البريد الإلكتروني</label><input id="authUser" autocomplete="username" placeholder="اسمك أو بريدك">
   <div id="emailRow" hidden><label>البريد الإلكتروني</label><input id="authEmail" type="email" autocomplete="email" inputmode="email" dir="ltr" style="text-align:left" placeholder="name@example.com">
@@ -1086,6 +1146,24 @@ document.addEventListener("click",async e=>{
       await sb("/rest/v1/transactions?id=eq."+id,{method:"DELETE"});
       txs=txs.filter(t=>String(t.id)!==id);await setTxBank(id,"");closeSheet();render();toast("حُذفت العملية");await syncBankConfig();
     }
+    else if(act==="openFavBanks"){
+      // احفظ سياق الشاشة الحالية حتى نعود إليها كما هي بعد اختيار البنوك
+      if($("#eAmt")){const t=txs.find(x=>String(x.id)===($("[data-act=saveTx]")||{}).dataset?.id)||{};
+        const draft={...t,amount:$("#eAmt").value,note:$("#eNote").value,category:$("#eCat").value,date:$("#eDate").value,type:openEditTx._type?openEditTx._type():t.type,bank:openEditTx._bank?openEditTx._bank():""};
+        favBanksReturn=()=>openEditTx(draft);}
+      else if(document.querySelector("[data-pid]")){
+        for(const card of document.querySelectorAll("[data-pid]")){const p=pending.find(x=>x.id===card.dataset.pid);if(!p)continue;
+          const a=parseFloat(card.querySelector(".p-amt").value);if(a>0)p.amount=a;
+          p.merchant=card.querySelector(".p-note").value;p.category=card.querySelector(".p-cat").value;p.date=card.querySelector(".p-date").value;}
+        savePending();favBanksReturn=()=>openReview();}
+      else if($("#amtInput")){addState.amount=$("#amtInput").value;addState.note=$("#noteInput").value;addState.date=$("#dateInput").value;
+        favBanksReturn=()=>{closeSheet();renderAdd()};}
+      else favBanksReturn=()=>{closeSheet();render()};
+      openFavBanks();
+    }
+    else if(act==="toggleFavBank"){await toggleFavBank(id);openFavBanks();
+      toast((favBanks||[]).includes(id)?"أُضيف «"+bankName(id)+"» إلى بنوكك":"أُزيل «"+bankName(id)+"» من بنوكك");}
+    else if(act==="closeFavBanks"){const back=favBanksReturn;favBanksReturn=null;if(back)back();else{closeSheet();render()}}
     else if(act==="ftype"){filterType=id;renderTxs()}
     else if(act==="fcat"){filterCat=filterCat===id?"الكل":id;renderTxs()}
     else if(act==="fbank"){filterBank=filterBank===id?"الكل":id;renderTxs()}

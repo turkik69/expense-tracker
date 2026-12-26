@@ -30,19 +30,6 @@ function detectBank(raw){
   if(/العز الإسلامي|alizz|al izz/i.test(t))return "alizz";
   if(/بنك ظفار|bank ?dhofar/i.test(t))return "dhofar";
   if(/البنك الأهلي|ahli ?bank/i.test(t))return "ahli";
-  if(/بنك الإسكان|oman housing bank/i.test(t))return "housing";
-  if(/بنك التنمية|development bank|oman development bank/i.test(t))return "development";
-  if(/بنك الاستثمار العماني|oman investment bank/i.test(t))return "oib";
-  if(/أبوظبي الأول|first abu dhabi|\bFAB\b/i.test(t))return "fab";
-  if(/قطر الوطني|qatar national|\bQNB\b/i.test(t))return "qnb";
-  if(/بنك المشرق|mashreq/i.test(t))return "mashreq";
-  if(/إتش إس بي سي|\bHSBC\b/i.test(t))return "hsbc";
-  if(/ستاندرد تشارترد|standard chartered/i.test(t))return "stanchart";
-  if(/الخليج الدولي|gulf international/i.test(t))return "gib";
-  if(/بنك بيروت|bank of beirut/i.test(t))return "beirut";
-  if(/ستيت بنك|state bank of india|\bSBI\b/i.test(t))return "sbi";
-  if(/ملي إيران|bank melli/i.test(t))return "melli";
-  if(/صادرات إيران|bank saderat/i.test(t))return "saderat";
   if(/بنك مسقط|bank\s?muscat|OMBMCT|you have (?:sent|received)|is credited to your a\/c|new available balance/i.test(t))return "bankmuscat";
   if(/صحار|sohar|MIN BAL CHRG|\bas TRF\/|\bCREDITED\b[^.]*available balance|debited[^.]*available balance/i.test(t))return "sohar";
   if(/البنك الوطني|\bNBO\b|تم خصم\s*OMR|تم إيداع\s*OMR|تم ايداع\s*OMR|رصيدك الآن\s*OMR/i.test(t))return "nbo";
@@ -282,7 +269,7 @@ async scheduled(event,env,ctx){
 async fetch(req,env,ctx){
   const url=new URL(req.url);
   if(req.method==="OPTIONS")return new Response(null,{headers:corsHeaders(req)});
-  if(url.pathname==="/health")return json(req,{ok:true,service:"masroufi-bank",push:true,autoClassify:true,noiseFilter:true,budgetAlerts:true,monthlySummary:true,connectionStatus:true,bankLogos:true,allOmanBanks:true});
+  if(url.pathname==="/health")return json(req,{ok:true,service:"masroufi-bank",push:true,autoClassify:true,noiseFilter:true,budgetAlerts:true,monthlySummary:true,connectionStatus:true,bankLogos:true,allOmanBanks:true,commercialBanksOnly:true,favoriteBanks:true});
   const key=url.searchParams.get("key")||"";
   if(key.length<32)return json(req,{error:"unauthorized"},401);
   const id=await sha(key);
