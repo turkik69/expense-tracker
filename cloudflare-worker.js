@@ -282,7 +282,7 @@ async scheduled(event,env,ctx){
 async fetch(req,env,ctx){
   const url=new URL(req.url);
   if(req.method==="OPTIONS")return new Response(null,{headers:corsHeaders(req)});
-  if(url.pathname==="/health")return json(req,{ok:true,service:"masroufi-bank",push:true,autoClassify:true,noiseFilter:true,budgetAlerts:true,monthlySummary:true,connectionStatus:true,bankLogos:true});
+  if(url.pathname==="/health")return json(req,{ok:true,service:"masroufi-bank",push:true,autoClassify:true,noiseFilter:true,budgetAlerts:true,monthlySummary:true,connectionStatus:true,bankLogos:true,allOmanBanks:true});
   const key=url.searchParams.get("key")||"";
   if(key.length<32)return json(req,{error:"unauthorized"},401);
   const id=await sha(key);
