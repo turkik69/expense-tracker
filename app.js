@@ -2,7 +2,7 @@
 const SB_URL="https://vpsoxbvafsmbphuszxnt.supabase.co";
 const SB_KEY="sb_publishable_MPCLUT72GUEjpXeV91x0Ow_rPvBAIwT";
 const WORKER="https://masroufi-bank.turki-k69.workers.dev";
-const VERSION="20261226-3";
+const VERSION="20261226-4";
 const VAPID_PUBLIC="BGsPMFMtajwctzBI3wVw8QYs5CYjWfRlSvvNnhDvV9P9KYs0alsWf_HE1CiSIBCIk3OWd07jQOf73M1S0yVz8YA";
 const $=s=>document.querySelector(s);
 const esc=s=>String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
@@ -154,6 +154,17 @@ function bankTile(id,sm){
   if(id==="cash")return tileIcon("wallet","#f1ead9","#96690f",sm);
   return "";
 }
+/* ---------- السحب النقدي: تحويل من البنك إلى محفظة النقدي، لا مصروف ---------- */
+const TRANSFER_CAT="سحب نقدي";
+const isTransfer=t=>!!t&&t.type!=="income"&&t.category===TRANSFER_CAT;
+function isAtmWithdrawal(text){
+  const t=" "+String(text||"").replace(/ـ/g,"").replace(/\s+/g," ")+" ";
+  if(/سحب\s*نقدي|سحب\s*من\s*(?:ال)?صراف|صراف\s*(?:آلي|الي)|عملية\s*سحب|تم\s*سحب|سحب\s*مبلغ/i.test(t))return true;
+  if(/\bATM\b[^;]{0,60}\b(?:withdraw|withdrawal|withdrawn|wdl|cash)\b/i.test(t))return true;
+  if(/\b(?:withdrawal|withdrawn|withdraw)\b[^;]{0,80}\b(?:ATM|cash|a\/c|account)\b/i.test(t))return true;
+  if(/cash\s*withdrawal|\bCASH\s*WDL\b|\bATM\s*WDL\b/i.test(t))return true;
+  return false;
+}
 // كشف البنك من صيغة رسالته نفسها (كل بنك له صيغته المميزة) — بلا تخمين عند الغموض
 function detectBank(text){
   const t=" "+String(text||"").replace(/ـ/g,"").replace(/\s+/g," ")+" ";
@@ -167,8 +178,8 @@ function detectBank(text){
   if(/العز الإسلامي|alizz|al izz/i.test(t))return "alizz";
   if(/بنك ظفار|bank ?dhofar/i.test(t))return "dhofar";
   if(/البنك الأهلي|ahli ?bank/i.test(t))return "ahli";
-  if(/بنك مسقط|bank\s?muscat|OMBMCT|you have (?:sent|received)|is credited to your a\/c|new available balance/i.test(t))return "bankmuscat";
-  if(/صحار|sohar|MIN BAL CHRG|\bas TRF\/|\bCREDITED\b[^.]*available balance|debited[^.]*available balance/i.test(t))return "sohar";
+  if(/بنك مسقط|bank\s?muscat|OMBMCT|you have (?:sent|received|withdrawn)|is credited to your a\/c|new available balance/i.test(t))return "bankmuscat";
+  if(/صحار|sohar|MIN BAL CHRG|\bas TRF\/|\bCREDITED\b.*?available balance|debited.*?available balance/i.test(t))return "sohar";
   if(/البنك الوطني|\bNBO\b|تم خصم\s*OMR|تم إيداع\s*OMR|تم ايداع\s*OMR|رصيدك الآن\s*OMR/i.test(t))return "nbo";
   if(/عمان العربي|oman arab|لحسابكم|من حسابكم|بطاقة الخصم المباشر|شراء\s*(?:إلكتروني|الكتروني|إلكترون|الكترون)/i.test(t))return "oab";
   return "";
@@ -248,7 +259,10 @@ function openFavBanks(){
 }
 function bankTotals(list){
   const m={};
-  for(const t of list){const b=txBank(t);if(!b)continue;m[b]=m[b]||{id:b,expense:0,income:0,count:0};
+  const row=b=>m[b]=m[b]||{id:b,expense:0,income:0,transferOut:0,transferIn:0,count:0};
+  for(const t of list){const b=txBank(t);
+    if(isTransfer(t)){if(b&&b!=="cash"){row(b).transferOut+=+t.amount;row(b).count++}row("cash").transferIn+=+t.amount;continue}
+    if(!b)continue;row(b);
     if(t.type==="income")m[b].income+=+t.amount;else m[b].expense+=+t.amount;m[b].count++}
   return BANKS.map(b=>m[b.id]).filter(Boolean);
 }
@@ -258,7 +272,7 @@ function bankCard(list,title){
   if(!ids.length)return `<div class="section-head"><h2>${title}</h2></div><div class="card"><p class="hint fav-hint" style="margin:0 0 10px">لم تختر بنوكك بعد. اختر البنوك التجارية التي تستعملها ليظهر صرف كل حساب هنا.</p><button class="ghost" data-act="openFavBanks" style="margin:0">إضافة بنك</button></div>`;
   const rows=ids.map(id=>totals[id]||{id,expense:0,income:0,count:0});
   const max=Math.max(...rows.map(r=>r.expense),1);
-  return `<div class="section-head"><h2>${title}</h2><button class="link" data-act="openFavBanks">بنوكي</button></div><div class="card">${rows.map(r=>`<div class="bar-row"><div class="bar-top">${bankTile(r.id,1)}<b>${esc(bankShort(r.id))}</b><span>${fmt(r.expense)} ر.ع مصروف${r.income?" · +"+fmt(r.income)+" دخل":""}</span></div><div class="bar"><i style="width:${r.expense/max*100}%;background:var(--emerald)"></i></div></div>`).join("")}</div>`;
+  return `<div class="section-head"><h2>${title}</h2><button class="link" data-act="openFavBanks">بنوكي</button></div><div class="card">${rows.map(r=>`<div class="bar-row"><div class="bar-top">${bankTile(r.id,1)}<b>${esc(bankShort(r.id))}</b><span>${fmt(r.expense)} ر.ع مصروف${r.income?" · +"+fmt(r.income)+" دخل":""}${r.transferOut?" · سحب نقدي "+fmt(r.transferOut):""}${r.transferIn?" · دخلها سحب نقدي "+fmt(r.transferIn):""}</span></div><div class="bar"><i style="width:${r.expense/max*100}%;background:var(--emerald)"></i></div></div>`).join("")}</div>`;
 }
 
 /* ---------- الحالة ---------- */
@@ -339,7 +353,7 @@ async function enterRecovery(){
 function renderRecovery(){
   $("#bottomNav").hidden=true;
   const name=session?.user?.user_metadata?.username||"";
-  $("#app").innerHTML=`<div class="auth"><div class="auth-hero"><img class="brand-mark" src="icon-symbol-512.png?v=20261226-3" alt="مصروفي"><h1>مصروفي</h1><p>استعادة كلمة المرور</p></div>
+  $("#app").innerHTML=`<div class="auth"><div class="auth-hero"><img class="brand-mark" src="icon-symbol-512.png?v=20261226-4" alt="مصروفي"><h1>مصروفي</h1><p>استعادة كلمة المرور</p></div>
   <div class="card">
   <p style="line-height:1.9;font-weight:600;color:var(--muted)">${name?`أهلًا <b>${esc(name)}</b>، `:""}ضع كلمة مرور جديدة من اختيارك، وبعد حفظها تدخل حسابك مباشرة وبياناتك كما هي.</p>
   <label>كلمة المرور الجديدة</label><input id="recPass" type="password" autocomplete="new-password" placeholder="٦ أحرف على الأقل">
@@ -412,14 +426,25 @@ async function loadAll(){
     const seed=[["وقود","مواصلات"],["راشن","بقالة"],["فواكه","بقالة"],["خضار","بقالة"],["طلعة للعائلة","ترفيه"],["مصروف أسبوعي","أخرى"],["مصروف شهري","أخرى"]].map(x=>({label:x[0],category:x[1],icon:"",user_id:userId}));
     presets=await sb("/rest/v1/presets",{method:"POST",headers:{Prefer:"return=representation"},body:JSON.stringify(seed)})||[];
   }
+  // سحوبات صراف سابقة سُجّلت مصروفًا قبل قاعدة السحب النقدي: تُعاد تصنيفها تحويلًا حيث الدليل صريح
+  let reclassified=0;
+  for(const t of txs){
+    if(t.type!=="income"&&!isTransfer(t)&&isAtmWithdrawal((t.note||"")+" "+(t.category||""))){
+      t.category=TRANSFER_CAT;if(!t.note)t.note=TRANSFER_CAT;reclassified++;
+      try{await sb("/rest/v1/transactions?id=eq."+t.id,{method:"PATCH",body:JSON.stringify({category:TRANSFER_CAT,note:t.note})})}catch(e){}
+    }
+  }
+  let pendingTouched=false;
+  for(const p of pending){if(!p.transfer&&isAtmWithdrawal(p.raw||"")){p.transfer=true;p.type="expense";p.category=TRANSFER_CAT;if(!p.merchant)p.merchant=TRANSFER_CAT;pendingTouched=true}}
+  if(pendingTouched)savePending();
   monthlyBudget=Number(st?.[0]?.monthly_budget||0);
   periodStart=st?.[0]?.period_start||session.user.created_at;
   await syncBankSecretWithAccount();
 }
 const curMonth=()=>monthKey(today());
 const monthTxs=()=>txs.filter(t=>monthKey(t.date)===curMonth());
-function totals(list){let e=0,i=0;for(const t of list)t.type==="income"?i+=+t.amount:e+=+t.amount;return{expense:e,income:i,net:i-e}}
-function catTotals(list){const m={};for(const t of list)if(t.type!=="income")m[t.category]=(m[t.category]||0)+ +t.amount;return Object.entries(m).map(([name,total])=>({name,total})).sort((a,b)=>b.total-a.total)}
+function totals(list){let e=0,i=0,tr=0;for(const t of list){if(isTransfer(t))tr+=+t.amount;else if(t.type==="income")i+=+t.amount;else e+=+t.amount}return{expense:e,income:i,net:i-e,transfers:tr}}
+function catTotals(list){const m={};for(const t of list)if(t.type!=="income"&&!isTransfer(t))m[t.category]=(m[t.category]||0)+ +t.amount;return Object.entries(m).map(([name,total])=>({name,total})).sort((a,b)=>b.total-a.total)}
 
 /* ---------- تنبيهات الميزانية والملخص الشهري ---------- */
 const txsOfMonth=k=>txs.filter(t=>monthKey(t.date)===k);
@@ -471,12 +496,12 @@ function guessCat(text){const up=(text||"").toUpperCase();for(const[c,ks]of HINT
 // العملية الحقيقية (مبلغ + حركة خصم/إيداع صريحة) تمر دائمًا ولو فيها ذيل ترويجي.
 function isBankNoise(text){
   const t=" "+String(text||"").replace(/[٠-٩]/g,d=>"٠١٢٣٤٥٦٧٨٩".indexOf(d)).replace(/ـ/g,"").replace(/\s+/g," ").trim()+" ";
-  const hasAmount=/(?:OMR|ر\.?\s?ع\.?|ريال)\s*[\d,.]+|[\d,]+(?:\.\d{1,3})?\s*-?\s*(?:OMR|ر\.?\s?ع|ريال)/i.test(t)||/^\s*[\d,]+\.\d{3}\s*-?\s+.+?\s+(?:لحسابكم|من حسابكم|من حسابك)/.test(t);
-  const strongMove=/تم خصم|خصم مبلغ|تم إيداع|تم ايداع|لحسابكم|رواتب|راتب|debited|credited|\bsent\b|\breceived\b|transferred|paid OMR|deposit/i.test(t);
+  const hasAmount=/(?:OMR|ر\.?\s?ع\.?|ريال)\s*[\d,.]+|[\d,]+(?:\.\d{1,3})?\s*-?\s*(?:OMR|ر\.?\s?ع|ريال)/i.test(t)||/^\s*[\d,]+\.\d{3}\s*-?\s+.+?\s+(?:لحسابكم|من حسابكم|من حسابك)/.test(t)||/(?:withdrawal|withdrawn|سحب)[^\d]{0,30}[\d,]+(?:\.\d{1,3})?/i.test(t);
+  const strongMove=/تم خصم|خصم مبلغ|تم إيداع|تم ايداع|لحسابكم|رواتب|راتب|debited|credited|\bsent\b|\breceived\b|transferred|paid OMR|deposit|withdrawal|withdrawn/i.test(t);
   if(hasAmount&&strongMove)return false;
   const promo=/عرض خاص|عروض|تخفيض|احصل على|استمتع|لفترة محدودة|اشترك الآن|اشترك الان|صيانة|توقف الخدمة|انقطاع الخدمة|maintenance|service interruption|اكتتاب|طرح عام|IPO|كل عام وأنتم|عيد مبارك|رمضان كريم|تهنئة|رمز التحقق|رمز الدخول|OTP|one[- ]time (?:code|password)|verification code|أخبار|نشرة/i.test(t);
   if(promo)return true;
-  const weakMove=/خصم|شراء|سحب|إيداع|ايداع|cashback|purchase|salary|تحويل وارد|استلمت/i.test(t);
+  const weakMove=/خصم|شراء|سحب|إيداع|ايداع|cashback|purchase|salary|تحويل وارد|استلمت|withdraw|\bATM\b/i.test(t);
   if(hasAmount&&weakMove)return false;
   return true; // لا مبلغ حركة واضح -> ليست عملية
 }
@@ -485,7 +510,7 @@ function learnedMap(){
   const map={},conflict=new Set();
   const add=(note,cat)=>{const k=normMerchant(note);if(!k||!cat||cat==="أخرى"||!cats.some(c=>c.name===cat))return;
     if(map[k]&&map[k]!==cat)conflict.add(k);else map[k]=cat};
-  for(const t of txs)if(t.type!=="income")add(t.note,t.category);
+  for(const t of txs)if(t.type!=="income"&&!isTransfer(t))add(t.note,t.category);
   for(const pr of presets)add(pr.label,pr.category);
   for(const k of conflict)delete map[k];
   return map;
@@ -497,6 +522,7 @@ function classifyBank(p,text,catNames,learned){
   const merchant=(p.merchant||"").trim();
   const t=" "+String(text||"").replace(/ـ/g,"")+" ";
   const review=reason=>({auto:false,category:p.category,note:merchant,reason});
+  if(p.transfer&&p.amount>0)return{auto:true,category:TRANSFER_CAT,note:TRANSFER_CAT,reason:"سحب نقدي من الصراف",transfer:true};
   if(!p.amount||!(p.amount>0))return review("المبلغ غير واضح");
   if(!p.typeKnown)return review("نوع الحركة غير واضح");
   if(p.type==="income"){
@@ -551,7 +577,7 @@ function parseBank(text){
     // عمان العربي خصم: مبلغ أول الرسالة بشرطة لاحقة ثم الجهة ثم «من حسابكم» (بلا عملة)
     new RegExp("^\\s*("+NUM+")\\s*-\\s+"),
     new RegExp("^\\s*("+NUM+")\\s+.+?\\s+من حسابكم"),
-    new RegExp("(?:خصم|شراء|دفع|سحب|مبلغ|debit(?:ed)?|purchase|pos|amount)[:\\s]*(?:OMR|ر\\.?\\s?ع\\.?)?\\s*("+NUM+")-?","i")];
+    new RegExp("(?:خصم|شراء|دفع|سحب|مبلغ|debit(?:ed)?|purchase|pos|amount|withdrawal|withdrawn|withdraw)[:\\s]*(?:OMR|ر\\.?\\s?ع\\.?)?\\s*("+NUM+")-?","i")];
   for(const p of amtPats){m=tNoBal.match(p);if(m){amount=parseFloat(m[1].replace(/,/g,""));break}}
   let date=today();
   const mkDate=(y,mo,d)=>{y=+y;mo=+mo;d=+d;if(mo<1||mo>12||d<1||d>31)return null;return y+"-"+String(mo).padStart(2,"0")+"-"+String(d).padStart(2,"0")};
@@ -591,9 +617,11 @@ function parseBank(text){
   merchant=merchant.replace(/شراء\s*(?:إلكتروني|الكتروني|إلكترون|الكترون)/g,"شراء إلكتروني")
     .replace(/^(?:تحويل(?:\s+وارد)?|إيداع|ايداع)\s+من\s+/,"").replace(/^من\s+/,"")
     .replace(/\s+في\s+(?:حسابك|حسابكم|حسابي).*$/,"").replace(/\s+في\s+\d.*$/,"").trim();
-  const expense=/\bsent\b|\bdebited?\b|\bpurchase\b|خصم|شراء|سحب|حوّلت|حولت|أرسلت|ارسلت/i.test(t);
+  const transfer=isAtmWithdrawal(text);
+  const expense=transfer||/\bsent\b|\bdebited?\b|\bpurchase\b|خصم|شراء|سحب|حوّلت|حولت|أرسلت|ارسلت/i.test(t);
   const income=!expense&&/إيداع|ايداع|راتب|رواتب|لحسابكم|cashback|credited|deposit|salary|تحويل وارد|أُضيف|اضيف|\breceived\b|استلمت|وارد/i.test(t);
-  return{amount,merchant,date,balance,bank:detectBank(text),type:income?"income":"expense",typeKnown:expense||income,category:income?"دخل":guessCat(merchant+" "+t)};
+  if(transfer)merchant=TRANSFER_CAT;
+  return{amount,merchant,date,balance,bank:detectBank(text),transfer,type:income?"income":"expense",typeKnown:expense||income,category:transfer?TRANSFER_CAT:income?"دخل":guessCat(merchant+" "+t)};
 }
 async function hashText(s){try{const b=await crypto.subtle.digest("SHA-256",new TextEncoder().encode(s.trim().toLowerCase()));return[...new Uint8Array(b)].map(x=>x.toString(16).padStart(2,"0")).join("")}catch(e){let h=0;for(const c of s)h=((h<<5)-h+c.charCodeAt(0))|0;return"h"+h}}
 async function addPendingFromText(text,source,decision){
@@ -601,30 +629,31 @@ async function addPendingFromText(text,source,decision){
   const h=await hashText(text);
   if(seenHashes.includes(h)||pending.some(p=>p.hash===h))return"dup";
   const p=parseBank(text);
-  const cls=decision&&typeof decision.auto==="boolean"?decision:classifyBank(p,text);
+  let cls=decision&&typeof decision.auto==="boolean"?decision:classifyBank(p,text);
+  if(p.transfer||(decision&&decision.transfer))cls={auto:true,category:TRANSFER_CAT,note:TRANSFER_CAT,reason:"سحب نقدي من الصراف",transfer:true};
   if(autoClassifyOn()&&cls.auto&&session){
-    const row={type:p.type,amount:p.amount,category:p.type==="income"?"دخل":cls.category,note:cls.note||p.merchant||"",date:p.date,user_id:userId};
+    const row={type:p.type,amount:p.amount,category:cls.transfer?TRANSFER_CAT:p.type==="income"?"دخل":cls.category,note:cls.note||p.merchant||"",date:p.date,user_id:userId};
     const bank=(decision&&decision.bank)||p.bank||detectBank(text);
     const saved=await insertTx(row,bank);
     if(saved){txs.unshift(saved);autoIds.push(String(saved.id));saveAutoIds()}
     seenHashes.push(h);savePending();
-    if(row.type!=="income")await evaluateBudgetAlerts();
-    return{status:"filed",category:row.category};
+    if(row.type!=="income"&&!cls.transfer)await evaluateBudgetAlerts();
+    return{status:"filed",category:row.category,transfer:!!cls.transfer};
   }
-  pending.unshift({id:Date.now()+"-"+Math.random().toString(36).slice(2,7),hash:h,raw:text.trim(),source,...p,bank:(decision&&decision.bank)||p.bank||detectBank(text),category:cls.category||p.category});
+  pending.unshift({id:Date.now()+"-"+Math.random().toString(36).slice(2,7),hash:h,raw:text.trim(),source,...p,transfer:!!(p.transfer||(decision&&decision.transfer)),bank:(decision&&decision.bank)||p.bank||detectBank(text),category:cls.category||p.category});
   savePending();return"ok";
 }
 
 /* ---------- العرض ---------- */
 function topBar(title,sub){
-  return `<div class="topbar"><div class="brand"><img class="brand-mark" src="icon-symbol-512.png?v=20261226-3" alt="مصروفي"><div><h1>${esc(title)}</h1><small>${esc(sub||"")}</small></div></div>
+  return `<div class="topbar"><div class="brand"><img class="brand-mark" src="icon-symbol-512.png?v=20261226-4" alt="مصروفي"><div><h1>${esc(title)}</h1><small>${esc(sub||"")}</small></div></div>
   <button class="icon-btn" data-act="review" aria-label="بانتظار المراجعة" style="color:var(--deep)">${icon("bell")}${pending.length?`<span class="badge">${pending.length}</span>`:""}</button></div>`;
 }
 function txRow(t){
-  const inc=t.type==="income",bank=txBank(t);
+  const inc=t.type==="income",bank=txBank(t),tr=isTransfer(t);
   return `<button class="tx" data-act="editTx" data-id="${t.id}" aria-label="${esc(t.note||t.category)}${bank?" · "+esc(bankName(bank)):""}">${bank?bankTile(bank,1):tile(inc?"دخل":t.category,1)}
-  <span class="tx-main"><b>${esc(t.note||t.category)}</b><small>${esc(t.category)}${bank?" · "+esc(bankName(bank)):""} · ${fmtDate(t.date)}${autoIds.includes(String(t.id))?' · <span class="auto-pill">صُنّفت تلقائيًا</span>':""}</small></span>
-  <span class="tx-amt ${inc?"amt-inc":"amt-exp"}">${inc?"+":"−"}${fmt(t.amount)} <small>ر.ع</small></span></button>`;
+  <span class="tx-main"><b>${esc(t.note||t.category)}</b><small>${tr?"تحويل إلى محفظة النقدي":esc(t.category)}${bank?" · "+esc(bankName(bank)):""} · ${fmtDate(t.date)}${autoIds.includes(String(t.id))?' · <span class="auto-pill">صُنّفت تلقائيًا</span>':""}</small></span>
+  <span class="tx-amt ${tr?"amt-trf":inc?"amt-inc":"amt-exp"}">${tr?"⇄ ":inc?"+":"−"}${fmt(t.amount)} <small>ر.ع</small></span></button>`;
 }
 function render(){
   const nav=$("#bottomNav");
@@ -670,14 +699,14 @@ function renderTxs(){
   let list=[...txs].sort((a,b)=>a.date<b.date?1:-1);
   if(filterCat!=="الكل")list=list.filter(t=>t.category===filterCat);
   if(filterBank!=="الكل")list=list.filter(t=>txBank(t)===filterBank);
-  if(filterType!=="الكل")list=list.filter(t=>t.type===(filterType==="دخل"?"income":"expense"));
+  if(filterType==="سحب نقدي")list=list.filter(isTransfer);else if(filterType!=="الكل")list=list.filter(t=>!isTransfer(t)&&t.type===(filterType==="دخل"?"income":"expense"));
   if(searchQ)list=list.filter(t=>(t.note+" "+t.category+" "+bankName(txBank(t))).includes(searchQ));
   const tot=totals(list);
   let html="",lastDay="";
   for(const t of list){if(t.date!==lastDay){lastDay=t.date;html+=`<div class="day-head">${fmtDate(t.date)}</div>`}html+=txRow(t)}
   $("#app").innerHTML=`<div class="screen">${topBar("العمليات",list.length+" عملية · مصروف "+fmt(tot.expense)+" ر.ع")}
   <div class="search-wrap">${icon("search")}<input id="searchInput" placeholder="ابحث بالعنصر أو التصنيف…" value="${esc(searchQ)}"></div>
-  <div class="chips">${["الكل","مصروف","دخل"].map(x=>`<button class="chip ${filterType===x?"on":""}" data-act="ftype" data-id="${x}">${x}</button>`).join("")}
+  <div class="chips">${["الكل","مصروف","دخل","سحب نقدي"].map(x=>`<button class="chip ${filterType===x?"on":""}" data-act="ftype" data-id="${x}">${x}</button>`).join("")}
   ${cats.map(c=>`<button class="chip ${filterCat===c.name?"on":""}" data-act="fcat" data-id="${esc(c.name)}">${esc(c.name)}</button>`).join("")}</div>
   <div class="chips bank-chips">${[...favBankList(),...(filterBank!=="الكل"&&filterBank!=="cash"&&!(favBanks||[]).includes(filterBank)?[BANKS.find(b=>b.id===filterBank)].filter(Boolean):[]),BANKS.find(b=>b.id==="cash")].map(b=>`<button class="chip bank-chip ${filterBank===b.id?"on":""}" data-act="fbank" data-id="${b.id}">${bankLogo(b.id)?`<img src="${bankLogo(b.id)}" alt="">`:icon("wallet")}${esc(b.name)}</button>`).join("")}<button class="chip bank-chip" data-act="openFavBanks">${icon("plus")}إضافة بنك</button></div>
   ${html||`<div class="card empty">${tileIcon("search","#f1ead9","#96690f")}لا عمليات مطابقة</div>`}</div>`;
@@ -689,9 +718,10 @@ function renderAdd(){
   $("#app").innerHTML=`<div class="screen">${topBar("عملية جديدة","سجّلها في ثوانٍ")}
   <button class="card review-card" data-act="paste" style="width:100%;text-align:start;display:flex;gap:13px;align-items:center">${tileIcon("bank","#e8eefc","#3b62c4")}<span style="flex:1"><b>عندك رسالة خصم من البنك؟</b><br><small style="color:var(--muted);font-weight:700">الصقها ونستخرج المبلغ والجهة عنك</small></span></button>
   <div class="card">
-  <div class="seg"><button data-act="atype" data-id="expense" class="${addState.type==="expense"?"on-exp":""}">مصروف</button><button data-act="atype" data-id="income" class="${addState.type==="income"?"on-inc":""}">دخل</button></div>
+  <div class="seg"><button data-act="atype" data-id="expense" class="${addState.type==="expense"?"on-exp":""}">مصروف</button><button data-act="atype" data-id="income" class="${addState.type==="income"?"on-inc":""}">دخل</button><button data-act="atype" data-id="transfer" class="${addState.type==="transfer"?"on-trf":""}">سحب نقدي</button></div>
   <label>المبلغ</label><div class="amount-wrap"><input id="amtInput" inputmode="decimal" placeholder="0.000" value="${esc(addState.amount)}"><span>ر.ع</span></div>
-  <label>${addState.type==="income"?"من أين دخل المبلغ / المرسِل":"العنصر المصروف لأجله / الجهة"}</label><input id="noteInput" placeholder="${addState.type==="income"?"اسم الشخص أو الجهة المرسِلة":"مثال: وقود، راشن البيت، فاتورة الكهرباء"}" value="${esc(addState.note)}">
+  ${addState.type==="transfer"?`<p class="hint" style="margin:4px 0 10px">سحب من الصراف: تحويل من حسابك البنكي إلى محفظة النقدي، لا يُحسب مصروفًا ولا يدخل في الميزانية. المصروف ينسجل وقت ما تصرف الكاش تحت «نقدي».</p>`:""}
+  <label>${addState.type==="income"?"من أين دخل المبلغ / المرسِل":addState.type==="transfer"?"ملاحظة (اختياري)":"العنصر المصروف لأجله / الجهة"}</label><input id="noteInput" placeholder="${addState.type==="income"?"اسم الشخص أو الجهة المرسِلة":addState.type==="transfer"?"سحب نقدي":"مثال: وقود، راشن البيت، فاتورة الكهرباء"}" value="${esc(addState.note)}">
   ${addState.type==="expense"?`<label>التصنيف</label><div class="cat-grid">${cats.map(c=>`<button class="cat-pick ${addState.category===c.name?"on":""}" data-act="acat" data-id="${esc(c.name)}">${tile(c.name)}${esc(c.name)}</button>`).join("")}</div>`:""}
   <label>الحساب / البنك</label>${bankPicker(addState.bank,"abank")}
   <label>التاريخ</label><input id="dateInput" type="date" value="${addState.date}">
@@ -716,7 +746,7 @@ function renderStats(){
   <div class="card"><div class="row-between"><span>الدخل</span><b class="amt-inc">+${fmt(tot.income)} ر.ع</b></div>
   <div class="row-between"><span>المصروف</span><b class="amt-exp">−${fmt(tot.expense)} ر.ع</b></div>
   <div class="row-between"><span>الصافي</span><b>${fmt(tot.net)} ر.ع</b></div>
-  <div class="row-between"><span>عدد العمليات</span><b>${mt.length}</b></div></div>
+  ${tot.transfers?`<div class="row-between"><span>سحوبات نقدية (تحويل للنقدي)</span><b class="amt-trf">⇄ ${fmt(tot.transfers)} ر.ع</b></div>`:""}<div class="row-between"><span>عدد العمليات</span><b>${mt.length}</b></div></div>
   ${bankCard(mt,"حسب الحساب هذا الشهر")}
   <div class="section-head"><h2>المصروف آخر ٦ أشهر</h2></div>
   <div class="card"><div class="month-bars">${months.map(m=>`<div class="month-col ${m.now?"now":""}"><small>${fmt0(m.val)}</small><i style="height:${Math.max(4,m.val/maxM*78)}%"></i><small>${m.label}</small></div>`).join("")}</div></div>
@@ -733,7 +763,7 @@ function renderSummary(){
   const tot=totals(list),ptot=totals(plist),hasPrev=plist.length>0;
   const ct=catTotals(list),pctMap=Object.fromEntries(catTotals(plist).map(c=>[c.name,c.total]));
   const top=ct.slice(0,6),max=top[0]?.total||1;
-  const largest=list.filter(t=>t.type!=="income").sort((a,b)=>+b.amount-+a.amount).slice(0,5);
+  const largest=list.filter(t=>t.type!=="income"&&!isTransfer(t)).sort((a,b)=>+b.amount-+a.amount).slice(0,5);
   const rows=budgetRows(month);
   const delta=(cur,old,goodUp)=>{if(!hasPrev)return `<small class="delta-flat">لا بيانات للشهر السابق</small>`;
     const d=cur-old;if(Math.abs(d)<0.0005)return `<small class="delta-flat">مثل الشهر الماضي</small>`;
@@ -755,6 +785,7 @@ function renderSummary(){
     <div class="row-between"><span>الدخل</span><span style="text-align:end"><b class="amt-inc">+${fmt(tot.income)} ر.ع</b><br>${delta(tot.income,ptot.income,true)}</span></div>
     <div class="row-between"><span>المصروف</span><span style="text-align:end"><b class="amt-exp">−${fmt(tot.expense)} ر.ع</b><br>${delta(tot.expense,ptot.expense,false)}</span></div>
     <div class="row-between"><span>الصافي</span><span style="text-align:end"><b>${fmt(tot.net)} ر.ع</b><br>${delta(tot.net,ptot.net,true)}</span></div>
+    ${tot.transfers?`<div class="row-between"><span>سحوبات نقدية (تحويل لمحفظة النقدي، لا تُحسب مصروفًا)</span><b class="amt-trf">⇄ ${fmt(tot.transfers)} ر.ع</b></div>`:""}
   </div>
   <div class="section-head"><h2>أعلى تصنيفات الصرف</h2></div>
   <div class="card">${top.length?top.map(c=>{const s=catStyle(c.name),old=pctMap[c.name]||0,share=tot.expense?c.total/tot.expense*100:0;
@@ -934,7 +965,7 @@ function renderSettings(){
 }
 function renderConfirmEmail(email){
   $("#bottomNav").hidden=true;
-  $("#app").innerHTML=`<div class="auth"><div class="auth-hero"><img class="brand-mark" src="icon-symbol-512.png?v=20261226-3" alt="مصروفي"><h1>مصروفي</h1><p>تأكيد البريد الإلكتروني</p></div>
+  $("#app").innerHTML=`<div class="auth"><div class="auth-hero"><img class="brand-mark" src="icon-symbol-512.png?v=20261226-4" alt="مصروفي"><h1>مصروفي</h1><p>تأكيد البريد الإلكتروني</p></div>
   <div class="card">
   <div class="info" style="line-height:1.9;text-align:start">أرسلنا رابط التأكيد إلى بريدك <b dir="ltr">${esc(email)}</b>، افتحه ثم سجّل دخولك. إن لم تجد الرسالة ابحث في «البريد غير المرغوب».</div>
   <div id="confirmMsg"></div>
@@ -955,7 +986,7 @@ function renderConfirmEmail(email){
   };
 }
 function renderAuth(){
-  $("#app").innerHTML=`<div class="auth"><div class="auth-hero"><img class="brand-mark" src="icon-symbol-512.png?v=20261226-3" alt="مصروفي"><h1>مصروفي</h1><p>مصروفاتك مرتبة، ورسائل بنكك تُسجَّل عنك</p></div>
+  $("#app").innerHTML=`<div class="auth"><div class="auth-hero"><img class="brand-mark" src="icon-symbol-512.png?v=20261226-4" alt="مصروفي"><h1>مصروفي</h1><p>مصروفاتك مرتبة، ورسائل بنكك تُسجَّل عنك</p></div>
   <div class="card"><div class="seg"><button id="tabLogin" class="on-inc">تسجيل الدخول</button><button id="tabSignup">حساب جديد</button></div>
   <label id="authUserLabel">اسم المستخدم أو البريد الإلكتروني</label><input id="authUser" autocomplete="username" placeholder="اسمك أو بريدك">
   <div id="emailRow" hidden><label>البريد الإلكتروني</label><input id="authEmail" type="email" autocomplete="email" inputmode="email" dir="ltr" style="text-align:left" placeholder="name@example.com">
@@ -1027,7 +1058,7 @@ function renderAuth(){
 /* ---------- النوافذ ---------- */
 function openSheet(html){$("#sheetRoot").innerHTML=`<div class="sheet-back" data-act="closeSheet"><div class="sheet"><div class="sheet-grab"></div>${html}</div></div>`}
 function closeSheet(){$("#sheetRoot").innerHTML=""}
-function catOptions(sel){return cats.map(c=>`<option ${c.name===sel?"selected":""}>${esc(c.name)}</option>`).join("")}
+function catOptions(sel){const extra=sel===TRANSFER_CAT&&!cats.some(c=>c.name===TRANSFER_CAT)?`<option selected>${TRANSFER_CAT}</option>`:"";return extra+cats.map(c=>`<option ${c.name===sel?"selected":""}>${esc(c.name)}</option>`).join("")}
 function openPaste(){
   openSheet(`<h2>لصق رسالة البنك</h2><p class="hint">الصق نص رسالة البنك كما وصلتك: الواضحة تُسجَّل في تصنيفها الصحيح، والمبهمة تنتظر مراجعتك، والإعلانية تُتجاهل.</p>
   <textarea id="smsText" rows="5" placeholder="مثال: تم خصم OMR 12.500 لدى LULU HYPERMARKET بتاريخ 2026-12-23. الرصيد OMR 340.200"></textarea>
@@ -1040,9 +1071,11 @@ function openReview(){
   openSheet(`<h2>بانتظار المراجعة (${pending.length})</h2><p class="hint">عدّل العنصر المصروف لأجله والتصنيف والمبلغ، ثم اعتمد العملية لتُحسب في مصروفاتك.</p>
   ${pending.map(p=>`<div class="card review-card" data-pid="${p.id}">
     <span class="pill">${icon("bank",2)} ${p.source==="shortcut"?"وصلت تلقائيًا من البنك":"رسالة ملصوقة"}</span>
+    ${p.transfer?`<span class="pill pill-trf">⇄ سحب نقدي — تحويل إلى محفظة النقدي، لا يُحسب مصروفًا</span>`:""}
     <label>المبلغ (ر.ع)</label><input class="p-amt" inputmode="decimal" value="${p.amount??""}" placeholder="لم يُستخرج، اكتبه">
-    <label>${p.type==="income"?"من أين دخل المبلغ / المرسِل":"العنصر المصروف لأجله / الجهة"}</label><input class="p-note" value="${esc(p.merchant||"")}" placeholder="${p.type==="income"?"اسم الشخص أو الجهة المرسِلة":"مثال: وقود، راشن، فاتورة"}">
-    <label>التصنيف</label><select class="p-cat">${catOptions(p.category)}</select>
+    <label>${p.type==="income"?"من أين دخل المبلغ / المرسِل":p.transfer?"ملاحظة":"العنصر المصروف لأجله / الجهة"}</label><input class="p-note" value="${esc(p.merchant||"")}" placeholder="${p.type==="income"?"اسم الشخص أو الجهة المرسِلة":"مثال: وقود، راشن، فاتورة"}">
+    ${p.transfer?"":`<label>التصنيف</label><select class="p-cat">${catOptions(p.category)}</select>`}
+    <button class="ghost" data-act="ptype" data-id="${p.id}" style="margin-top:10px">${p.transfer?"ليس سحبًا نقديًا، اعتبره مصروفًا":"اعتباره سحبًا نقديًا (تحويل للنقدي)"}</button>
     <label>الحساب / البنك</label>${bankPicker(p.bank||detectBank(p.raw||""),"pbank")}
     <label>التاريخ</label><input class="p-date" type="date" value="${p.date}">
     ${p.balance!=null?`<p style="font-weight:700;color:var(--muted)">الرصيد بعد العملية: ${fmt(p.balance)} ر.ع</p>`:""}
@@ -1053,7 +1086,7 @@ function openReview(){
 }
 function openEditTx(t){
   openSheet(`<h2>تحرير العملية</h2><p class="hint">عدّل أي عنصر ثم احفظ.</p>
-  <div class="seg"><button id="eTypeExp" class="${t.type!=="income"?"on-exp":""}">مصروف</button><button id="eTypeInc" class="${t.type==="income"?"on-inc":""}">دخل</button></div>
+  <div class="seg"><button id="eTypeExp" class="${t.type!=="income"&&!isTransfer(t)?"on-exp":""}">مصروف</button><button id="eTypeInc" class="${t.type==="income"?"on-inc":""}">دخل</button><button id="eTypeTrf" class="${isTransfer(t)?"on-trf":""}">سحب نقدي</button></div>
   <label>المبلغ (ر.ع)</label><input id="eAmt" inputmode="decimal" value="${t.amount}">
   <label>${t.type==="income"?"من أين دخل المبلغ / المرسِل":"العنصر المصروف لأجله / الجهة"}</label><input id="eNote" value="${esc(t.note||"")}">
   <label>التصنيف</label><select id="eCat">${catOptions(t.category)}</select>
@@ -1061,10 +1094,12 @@ function openEditTx(t){
   <label>التاريخ</label><input id="eDate" type="date" value="${t.date}">
   <button class="primary" data-act="saveTx" data-id="${t.id}">حفظ التعديل</button>
   <button class="danger-btn" data-act="deleteTx" data-id="${t.id}">حذف العملية</button>`);
-  let type=t.type,bank=txBank(t);
+  let type=isTransfer(t)?"transfer":t.type,bank=txBank(t);
   openEditTx._bank=()=>bank;openEditTx._setBank=v=>{bank=v};
-  $("#eTypeExp").onclick=()=>{type="expense";$("#eTypeExp").className="on-exp";$("#eTypeInc").className=""};
-  $("#eTypeInc").onclick=()=>{type="income";$("#eTypeInc").className="on-inc";$("#eTypeExp").className=""};
+  const segOn=()=>{$("#eTypeExp").className=type==="expense"?"on-exp":"";$("#eTypeInc").className=type==="income"?"on-inc":"";$("#eTypeTrf").className=type==="transfer"?"on-trf":""};
+  $("#eTypeExp").onclick=()=>{type="expense";segOn()};
+  $("#eTypeInc").onclick=()=>{type="income";segOn()};
+  $("#eTypeTrf").onclick=()=>{type="transfer";segOn()};
   openEditTx._type=()=>type;
 }
 
@@ -1106,14 +1141,20 @@ document.addEventListener("click",async e=>{
       else if(r&&r.status==="filed"){toast("سُجّلت تلقائيًا في «"+r.category+"»");closeSheet();render()}
       else{openReview();render()}
     }
+    else if(act==="ptype"){const card=el.closest("[data-pid]"),p=pending.find(x=>x.id===id);
+      if(p){const a=parseFloat(card.querySelector(".p-amt").value);if(a>0)p.amount=a;
+        p.merchant=card.querySelector(".p-note").value;p.date=card.querySelector(".p-date").value;
+        const catEl=card.querySelector(".p-cat");if(catEl)p.category=catEl.value;
+        p.transfer=!p.transfer;if(p.transfer){p.type="expense";p.category=TRANSFER_CAT;if(!p.merchant)p.merchant=TRANSFER_CAT}
+        savePending();openReview();}}
     else if(act==="approvePending"){
       const card=el.closest("[data-pid]"),p=pending.find(x=>x.id===id);
       const amount=parseFloat(card.querySelector(".p-amt").value);
       if(!amount||amount<=0){toast("اكتب المبلغ أولًا");return}
-      const row={type:p.type,amount,category:p.type==="income"?"دخل":card.querySelector(".p-cat").value,note:card.querySelector(".p-note").value.trim(),date:card.querySelector(".p-date").value||today(),user_id:userId};
+      const row={type:p.transfer?"expense":p.type,amount,category:p.transfer?TRANSFER_CAT:p.type==="income"?"دخل":card.querySelector(".p-cat").value,note:card.querySelector(".p-note").value.trim()||(p.transfer?TRANSFER_CAT:""),date:card.querySelector(".p-date").value||today(),user_id:userId};
       const saved=await insertTx(row,p.bank||detectBank(p.raw||""));
       if(saved)txs.unshift(saved);seenHashes.push(p.hash);pending=pending.filter(x=>x.id!==id);savePending();
-      toast("سُجّلت العملية في مصروفاتك");pending.length?openReview():closeSheet();render();await evaluateBudgetAlerts();await syncBankConfig();
+      toast(p.transfer?"سُجّل السحب النقدي تحويلًا إلى محفظة النقدي":"سُجّلت العملية في مصروفاتك");pending.length?openReview():closeSheet();render();if(!p.transfer)await evaluateBudgetAlerts();await syncBankConfig();
     }
     else if(act==="rejectPending"){const p=pending.find(x=>x.id===id);if(p)seenHashes.push(p.hash);pending=pending.filter(x=>x.id!==id);savePending();pending.length?openReview():closeSheet();render();toast("تم تجاهلها")}
     else if(act==="preset"){const p=presets.find(x=>String(x.id)===id);addState={type:"expense",category:p.category,note:p.label,amount:"",date:today(),bank:""};screen="add";render();setTimeout(()=>$("#amtInput")?.focus(),80)}
@@ -1127,16 +1168,17 @@ document.addEventListener("click",async e=>{
     else if(act==="saveAdd"){
       const amount=parseFloat($("#amtInput").value);
       if(!amount||amount<=0){toast("اكتب المبلغ أولًا");return}
-      const row={type:addState.type,amount,category:addState.type==="income"?"دخل":addState.category,note:$("#noteInput").value.trim(),date:$("#dateInput").value||today(),user_id:userId};
+      const tr=addState.type==="transfer";
+      const row={type:tr?"expense":addState.type,amount,category:tr?TRANSFER_CAT:addState.type==="income"?"دخل":addState.category,note:$("#noteInput").value.trim()||(tr?TRANSFER_CAT:""),date:$("#dateInput").value||today(),user_id:userId};
       el.disabled=true;
       const saved=await insertTx(row,addState.bank||"");
-      if(saved)txs.unshift(saved);screen="home";render();toast("حُفظت العملية");await evaluateBudgetAlerts();await syncBankConfig();
+      if(saved)txs.unshift(saved);screen="home";render();toast(tr?"سُجّل السحب النقدي تحويلًا إلى محفظة النقدي":"حُفظت العملية");if(!tr)await evaluateBudgetAlerts();await syncBankConfig();
     }
     else if(act==="editTx"){const t=txs.find(x=>String(x.id)===id);if(t)openEditTx(t)}
     else if(act==="saveTx"){
       const amount=parseFloat($("#eAmt").value);if(!amount||amount<=0){toast("اكتب مبلغًا صحيحًا");return}
       const type=openEditTx._type();
-      const patch={type,amount,note:$("#eNote").value.trim(),category:type==="income"?"دخل":$("#eCat").value,date:$("#eDate").value};
+      const patch={type:type==="transfer"?"expense":type,amount,note:$("#eNote").value.trim()||(type==="transfer"?TRANSFER_CAT:""),category:type==="transfer"?TRANSFER_CAT:type==="income"?"دخل":$("#eCat").value,date:$("#eDate").value};
       const bank=openEditTx._bank?openEditTx._bank():"";
       await patchTx(id,patch,bank);
       txs=txs.map(t=>String(t.id)===id?{...t,...patch,bank}:t);closeSheet();render();toast("حُفظ التعديل");await evaluateBudgetAlerts();await syncBankConfig();
@@ -1149,7 +1191,7 @@ document.addEventListener("click",async e=>{
     else if(act==="openFavBanks"){
       // احفظ سياق الشاشة الحالية حتى نعود إليها كما هي بعد اختيار البنوك
       if($("#eAmt")){const t=txs.find(x=>String(x.id)===($("[data-act=saveTx]")||{}).dataset?.id)||{};
-        const draft={...t,amount:$("#eAmt").value,note:$("#eNote").value,category:$("#eCat").value,date:$("#eDate").value,type:openEditTx._type?openEditTx._type():t.type,bank:openEditTx._bank?openEditTx._bank():""};
+        const draft={...t,amount:$("#eAmt").value,note:$("#eNote").value,date:$("#eDate").value,type:openEditTx._type?(openEditTx._type()==="transfer"?"expense":openEditTx._type()):t.type,category:openEditTx._type&&openEditTx._type()==="transfer"?TRANSFER_CAT:$("#eCat").value,bank:openEditTx._bank?openEditTx._bank():""};
         favBanksReturn=()=>openEditTx(draft);}
       else if(document.querySelector("[data-pid]")){
         for(const card of document.querySelectorAll("[data-pid]")){const p=pending.find(x=>x.id===card.dataset.pid);if(!p)continue;

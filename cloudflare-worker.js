@@ -30,18 +30,29 @@ function detectBank(raw){
   if(/العز الإسلامي|alizz|al izz/i.test(t))return "alizz";
   if(/بنك ظفار|bank ?dhofar/i.test(t))return "dhofar";
   if(/البنك الأهلي|ahli ?bank/i.test(t))return "ahli";
-  if(/بنك مسقط|bank\s?muscat|OMBMCT|you have (?:sent|received)|is credited to your a\/c|new available balance/i.test(t))return "bankmuscat";
-  if(/صحار|sohar|MIN BAL CHRG|\bas TRF\/|\bCREDITED\b[^.]*available balance|debited[^.]*available balance/i.test(t))return "sohar";
+  if(/بنك مسقط|bank\s?muscat|OMBMCT|you have (?:sent|received|withdrawn)|is credited to your a\/c|new available balance/i.test(t))return "bankmuscat";
+  if(/صحار|sohar|MIN BAL CHRG|\bas TRF\/|\bCREDITED\b.*?available balance|debited.*?available balance/i.test(t))return "sohar";
   if(/البنك الوطني|\bNBO\b|تم خصم\s*OMR|تم إيداع\s*OMR|تم ايداع\s*OMR|رصيدك الآن\s*OMR/i.test(t))return "nbo";
   if(/عمان العربي|oman arab|لحسابكم|من حسابكم|بطاقة الخصم المباشر|شراء\s*(?:إلكتروني|الكتروني|إلكترون|الكترون)/i.test(t))return "oab";
   return "";
 }
 
+/* ---------- السحب النقدي: تحويل من البنك إلى محفظة النقدي، لا مصروف ---------- */
+const TRANSFER_CAT="سحب نقدي";
+function isAtmWithdrawal(raw){
+  const t=" "+String(raw||"").replace(/ـ/g,"").replace(/\s+/g," ")+" ";
+  if(/سحب\s*نقدي|سحب\s*من\s*(?:ال)?صراف|صراف\s*(?:آلي|الي)|عملية\s*سحب|تم\s*سحب|سحب\s*مبلغ/i.test(t))return true;
+  if(/\bATM\b[^;]{0,60}\b(?:withdraw|withdrawal|withdrawn|wdl|cash)\b/i.test(t))return true;
+  if(/\b(?:withdrawal|withdrawn|withdraw)\b[^;]{0,80}\b(?:ATM|cash|a\/c|account)\b/i.test(t))return true;
+  if(/cash\s*withdrawal|\bCASH\s*WDL\b|\bATM\s*WDL\b/i.test(t))return true;
+  return false;
+}
 /* ---------- ملخص العملية للإشعار فقط (التحليل الكامل في التطبيق) ---------- */
 function summarize(raw){
   let t=String(raw||"").replace(/[٠-٩]/g,d=>"٠١٢٣٤٥٦٧٨٩".indexOf(d)).replace(/٫/g,".").replace(/٬/g,",").replace(/ـ/g,"").replace(/\s+/g," ").trim();
-  const income=/received|credited|إيداع|ايداع|لحسابكم|رواتب|salary|cashback/i.test(t)&&!/debited|تم خصم|خصم مبلغ/i.test(t);
-  const typeKnown=income||/debited|تم خصم|خصم مبلغ|\bsent\b|transferred|paid|purchase|شراء|سحب/i.test(t);
+  const transfer=isAtmWithdrawal(t);
+  const income=!transfer&&/received|credited|إيداع|ايداع|لحسابكم|رواتب|salary|cashback/i.test(t)&&!/debited|تم خصم|خصم مبلغ/i.test(t);
+  const typeKnown=transfer||income||/debited|تم خصم|خصم مبلغ|\bsent\b|transferred|paid|purchase|شراء|سحب/i.test(t);
   // احذف عبارة الرصيد حتى لا يُلتقط مبلغه
   const noBal=t.replace(/(رصيدك الحالي هو|رصيدك الآن|رصيدك المتاح|الرصيد|new available balance(?: is)?|available balance(?: is)?|balance(?: is)?)\s*:?\s*(OMR|ر\.ع\.?)?\s*[\d][\d,]*(\.\d+)?\s*(OMR|ر\.ع\.?)?/gi," ");
   let amount=null;
@@ -77,18 +88,18 @@ function summarize(raw){
     month=mk(y,dm[1]);
   }
   if(!month){const now=new Date(Date.now()+4*3600*1000);month=now.getUTCFullYear()+"-"+String(now.getUTCMonth()+1).padStart(2,"0")}
-  return {income,amount,name,typeKnown,month,bank:detectBank(raw)};
+  return {income,amount,name:transfer?TRANSFER_CAT:name,typeKnown,month,bank:detectBank(raw),transfer};
 }
 
 /* ---------- تجاهل الرسائل غير البنكية + التصنيف التلقائي الواثق (نفس قواعد التطبيق) ---------- */
 function isBankNoise(raw){
   const t=" "+String(raw||"").replace(/[٠-٩]/g,d=>"٠١٢٣٤٥٦٧٨٩".indexOf(d)).replace(/٫/g,".").replace(/٬/g,",").replace(/ـ/g,"").replace(/\s+/g," ").trim()+" ";
-  const hasAmount=/(?:OMR|ر\.?\s?ع\.?|ريال)\s*[\d,.]+|[\d,]+(?:\.\d{1,3})?\s*-?\s*(?:OMR|ر\.?\s?ع|ريال)/i.test(t)||/^\s*[\d,]+\.\d{3}\s*-?\s+.+?\s+(?:لحسابكم|من حسابكم|من حسابك)/.test(t);
-  const strongMove=/تم خصم|خصم مبلغ|تم إيداع|تم ايداع|لحسابكم|رواتب|راتب|debited|credited|\bsent\b|\breceived\b|transferred|paid OMR|deposit/i.test(t);
+  const hasAmount=/(?:OMR|ر\.?\s?ع\.?|ريال)\s*[\d,.]+|[\d,]+(?:\.\d{1,3})?\s*-?\s*(?:OMR|ر\.?\s?ع|ريال)/i.test(t)||/^\s*[\d,]+\.\d{3}\s*-?\s+.+?\s+(?:لحسابكم|من حسابكم|من حسابك)/.test(t)||/(?:withdrawal|withdrawn|سحب)[^\d]{0,30}[\d,]+(?:\.\d{1,3})?/i.test(t);
+  const strongMove=/تم خصم|خصم مبلغ|تم إيداع|تم ايداع|لحسابكم|رواتب|راتب|debited|credited|\bsent\b|\breceived\b|transferred|paid OMR|deposit|withdrawal|withdrawn/i.test(t);
   if(hasAmount&&strongMove)return false;
   const promo=/عرض خاص|عروض|تخفيض|احصل على|استمتع|لفترة محدودة|اشترك الآن|اشترك الان|صيانة|توقف الخدمة|انقطاع الخدمة|maintenance|service interruption|اكتتاب|طرح عام|IPO|كل عام وأنتم|عيد مبارك|رمضان كريم|تهنئة|رمز التحقق|رمز الدخول|OTP|one[- ]time (?:code|password)|verification code|أخبار|نشرة/i.test(t);
   if(promo)return true;
-  const weakMove=/خصم|شراء|سحب|إيداع|ايداع|cashback|purchase|salary|تحويل وارد|استلمت/i.test(t);
+  const weakMove=/خصم|شراء|سحب|إيداع|ايداع|cashback|purchase|salary|تحويل وارد|استلمت|withdraw|\bATM\b/i.test(t);
   if(hasAmount&&weakMove)return false;
   return true;
 }
@@ -108,6 +119,7 @@ function classifyBank(sum,text,cfg){
   const merchant=(sum.name||"").trim();
   const t=" "+String(text||"").replace(/ـ/g,"")+" ";
   const review=reason=>({auto:false,category:sum.income?"دخل":"أخرى",note:merchant,reason});
+  if(sum.transfer&&sum.amount>0)return{auto:true,category:TRANSFER_CAT,note:TRANSFER_CAT,reason:"سحب نقدي من الصراف",transfer:true};
   if(!sum.amount||!(sum.amount>0))return review("المبلغ غير واضح");
   if(!sum.typeKnown)return review("نوع الحركة غير واضح");
   if(sum.income){
@@ -142,7 +154,7 @@ function budgetAlertPayload(a){
 }
 function applyBudgetArrival(cfg,sum,decision){
   const alerts=[];
-  if(!cfg||cfg.budgetAlerts===false||!decision||!decision.auto||sum.income||!sum.amount)return alerts;
+  if(!cfg||cfg.budgetAlerts===false||!decision||!decision.auto||sum.income||sum.transfer||decision.transfer||!sum.amount)return alerts;
   if(cfg.budgetMonth!==sum.month)return alerts;
   cfg.spent=(cfg.spent&&typeof cfg.spent==="object")?cfg.spent:{};
   cfg.alerted=Array.isArray(cfg.alerted)?cfg.alerted:[];
@@ -163,10 +175,12 @@ function applyBudgetArrival(cfg,sum,decision){
 }
 function pushPayload(text,decision){
   const s=summarize(text);
-  const title=s.income?"مصروفي: إيداع جديد":"مصروفي: خصم جديد";
+  const title=s.transfer?"مصروفي: سحب نقدي":s.income?"مصروفي: إيداع جديد":"مصروفي: خصم جديد";
   const amt=s.amount!=null?s.amount.toFixed(3)+" ر.ع":"عملية جديدة";
   const filed=decision&&decision.auto;
-  const body=amt+(s.name?" · "+s.name:"")+(s.bank&&BANK_NAMES[s.bank]?" · "+BANK_NAMES[s.bank]:"")+(filed?" — سُجّلت تلقائيًا في «"+decision.category+"»":" — بانتظار مراجعتك");
+  const body=s.transfer
+    ? amt+(s.bank&&BANK_NAMES[s.bank]?" · "+BANK_NAMES[s.bank]:"")+" — تحويل إلى محفظة النقدي، لا يُحسب مصروفًا"+(filed?"، سُجّل تلقائيًا":"، بانتظار مراجعتك")
+    : amt+(s.name?" · "+s.name:"")+(s.bank&&BANK_NAMES[s.bank]?" · "+BANK_NAMES[s.bank]:"")+(filed?" — سُجّلت تلقائيًا في «"+decision.category+"»":" — بانتظار مراجعتك");
   return {title,body,url:filed?"./":"./?review=1",tag:"masroufi-bank-"+Date.now()};
 }
 
@@ -269,7 +283,7 @@ async scheduled(event,env,ctx){
 async fetch(req,env,ctx){
   const url=new URL(req.url);
   if(req.method==="OPTIONS")return new Response(null,{headers:corsHeaders(req)});
-  if(url.pathname==="/health")return json(req,{ok:true,service:"masroufi-bank",push:true,autoClassify:true,noiseFilter:true,budgetAlerts:true,monthlySummary:true,connectionStatus:true,bankLogos:true,allOmanBanks:true,commercialBanksOnly:true,favoriteBanks:true});
+  if(url.pathname==="/health")return json(req,{ok:true,service:"masroufi-bank",push:true,autoClassify:true,noiseFilter:true,budgetAlerts:true,monthlySummary:true,connectionStatus:true,bankLogos:true,allOmanBanks:true,commercialBanksOnly:true,favoriteBanks:true,atmWithdrawal:true});
   const key=url.searchParams.get("key")||"";
   if(key.length<32)return json(req,{error:"unauthorized"},401);
   const id=await sha(key);

@@ -194,3 +194,6 @@ label{display:block;font-weight:700;margin:14px 0 7px;color:var(--deep)}
 .bank-add{border-style:dashed;color:var(--emerald)}
 .bank-add svg{color:var(--emerald)}
 .fav-hint{margin:4px 2px 8px}
+.amt-trf{color:#96690f}
+.seg button.on-trf{background:#d9a94f;color:#fff;box-shadow:0 6px 16px rgba(217,169,79,.4)}
+.pill-trf{background:#f7ecd2;color:#96690f;margin-inline-start:6px}
