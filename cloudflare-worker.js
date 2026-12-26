@@ -16,6 +16,17 @@ const b64u=b=>{let s="";const u=new Uint8Array(b);for(let i=0;i<u.length;i+=8192
 const b64uDec=s=>{s=String(s).replace(/-/g,"+").replace(/_/g,"/");while(s.length%4)s+="=";const bin=atob(s);const u=new Uint8Array(bin.length);for(let i=0;i<bin.length;i++)u[i]=bin.charCodeAt(i);return u};
 const concat=(...arrs)=>{const n=arrs.reduce((a,x)=>a+x.length,0);const out=new Uint8Array(n);let o=0;for(const a of arrs){out.set(a,o);o+=a.length}return out};
 
+/* ---------- كشف البنك من صيغة رسالته (نفس قواعد التطبيق) ---------- */
+const BANK_NAMES={bankmuscat:"بنك مسقط",oab:"بنك عمان العربي",nbo:"البنك الوطني العماني",sohar:"صحار الدولي"};
+function detectBank(raw){
+  const t=" "+String(raw||"").replace(/ـ/g,"").replace(/\s+/g," ")+" ";
+  if(/بنك مسقط|bank\s?muscat|OMBMCT|you have (?:sent|received)|is credited to your a\/c|new available balance/i.test(t))return "bankmuscat";
+  if(/صحار|sohar|MIN BAL CHRG|\bas TRF\/|\bCREDITED\b[^.]*available balance|debited[^.]*available balance/i.test(t))return "sohar";
+  if(/البنك الوطني|\bNBO\b|تم خصم\s*OMR|تم إيداع\s*OMR|تم ايداع\s*OMR|رصيدك الآن\s*OMR/i.test(t))return "nbo";
+  if(/عمان العربي|oman arab|لحسابكم|من حسابكم|بطاقة الخصم المباشر|شراء\s*(?:إلكتروني|الكتروني|إلكترون|الكترون)/i.test(t))return "oab";
+  return "";
+}
+
 /* ---------- ملخص العملية للإشعار فقط (التحليل الكامل في التطبيق) ---------- */
 function summarize(raw){
   let t=String(raw||"").replace(/[٠-٩]/g,d=>"٠١٢٣٤٥٦٧٨٩".indexOf(d)).replace(/٫/g,".").replace(/٬/g,",").replace(/ـ/g,"").replace(/\s+/g," ").trim();
@@ -56,7 +67,7 @@ function summarize(raw){
     month=mk(y,dm[1]);
   }
   if(!month){const now=new Date(Date.now()+4*3600*1000);month=now.getUTCFullYear()+"-"+String(now.getUTCMonth()+1).padStart(2,"0")}
-  return {income,amount,name,typeKnown,month};
+  return {income,amount,name,typeKnown,month,bank:detectBank(raw)};
 }
 
 /* ---------- تجاهل الرسائل غير البنكية + التصنيف التلقائي الواثق (نفس قواعد التطبيق) ---------- */
@@ -145,7 +156,7 @@ function pushPayload(text,decision){
   const title=s.income?"مصروفي: إيداع جديد":"مصروفي: خصم جديد";
   const amt=s.amount!=null?s.amount.toFixed(3)+" ر.ع":"عملية جديدة";
   const filed=decision&&decision.auto;
-  const body=amt+(s.name?" · "+s.name:"")+(filed?" — سُجّلت تلقائيًا في «"+decision.category+"»":" — بانتظار مراجعتك");
+  const body=amt+(s.name?" · "+s.name:"")+(s.bank&&BANK_NAMES[s.bank]?" · "+BANK_NAMES[s.bank]:"")+(filed?" — سُجّلت تلقائيًا في «"+decision.category+"»":" — بانتظار مراجعتك");
   return {title,body,url:filed?"./":"./?review=1",tag:"masroufi-bank-"+Date.now()};
 }
 
@@ -248,7 +259,7 @@ async scheduled(event,env,ctx){
 async fetch(req,env,ctx){
   const url=new URL(req.url);
   if(req.method==="OPTIONS")return new Response(null,{headers:corsHeaders(req)});
-  if(url.pathname==="/health")return json(req,{ok:true,service:"masroufi-bank",push:true,autoClassify:true,noiseFilter:true,budgetAlerts:true,monthlySummary:true,connectionStatus:true});
+  if(url.pathname==="/health")return json(req,{ok:true,service:"masroufi-bank",push:true,autoClassify:true,noiseFilter:true,budgetAlerts:true,monthlySummary:true,connectionStatus:true,bankLogos:true});
   const key=url.searchParams.get("key")||"";
   if(key.length<32)return json(req,{error:"unauthorized"},401);
   const id=await sha(key);
@@ -340,7 +351,7 @@ async fetch(req,env,ctx){
     }
     const cfg=JSON.parse(await env.INBOX.get(cfgKey)||"null");
     const sum=summarize(text);
-    const decision=classifyBank(sum,text,cfg);
+    const decision={...classifyBank(sum,text,cfg),bank:sum.bank};
     if(cfg&&cfg.auto===false)decision.auto=false;
     const budgetAlerts=applyBudgetArrival(cfg,sum,decision);
     if(budgetAlerts.length)await env.INBOX.put(cfgKey,JSON.stringify(cfg));
