@@ -70,7 +70,7 @@ function summarize(raw,sender){
   const pats=[
     /used for\s+(?:OMR\s*)?[\d.,]+\s+at\s+(.+?)(?:\s+on\s+\d|\.|avl|available balance|balance|$)/i,
     /(?:sent|transferred|paid)\s+OMR\s*[\d.,]+\s+to\s+(.+?)(?:\s+from\s+your|\.|available balance|$)/i,
-    /received\s+OMR\s*[\d.,]+\s+from\s+(.+?)(?:\.|available balance|$)/i,
+    /received\s+OMR\s*[\d.,]+\s+from\s+(.+?)(?:\s+in\s+your|\s+to\s+your|\s+using|\.|available balance|$)/i,
     /\bas\s+(?:TRF|POS|ECOM)\/([^\/\.]+)\//i,
     /\bas\s+([A-Za-z][A-Za-z &\-]{2,40}?)(?:\.|available balance|$)/i,
     /بطاقة الخصم المباشر[^.]*?في\s+(.+?)(?:\.|رصيدك|$)/,
@@ -97,7 +97,12 @@ function summarize(raw,sender){
     month=mk(y,dm[1]);
   }
   if(!month){const now=new Date(Date.now()+4*3600*1000);month=now.getUTCFullYear()+"-"+String(now.getUTCMonth()+1).padStart(2,"0")}
-  return {income,amount,name:transfer?TRANSFER_CAT:name,typeKnown,month,bank:detectBank(String(sender||""))||detectBank(raw),transfer};
+  let date=null,dd;
+  if(dd=t.match(/(\d{4})[-\/](\d{1,2})[-\/](\d{1,2})/))date=dd[1]+"-"+String(dd[2]).padStart(2,"0")+"-"+String(dd[3]).padStart(2,"0");
+  else if(dd=t.match(/(\d{1,2})[-\/](\d{1,2})[-\/](\d{4})/))date=dd[3]+"-"+String(dd[2]).padStart(2,"0")+"-"+String(dd[1]).padStart(2,"0");
+  else if(dd=t.match(/(\d{1,2})[-\/](\d{1,2})[-\/](\d{2})\b/))date="20"+dd[3]+"-"+String(dd[2]).padStart(2,"0")+"-"+String(dd[1]).padStart(2,"0");
+  if(!date){const now=new Date(Date.now()+4*3600*1000);date=now.toISOString().slice(0,10)}
+  return {income,amount,name:transfer?TRANSFER_CAT:name,typeKnown,month,date,bank:detectBank(String(sender||""))||detectBank(raw),transfer};
 }
 
 /* ---------- تجاهل الرسائل غير البنكية + التصنيف التلقائي الواثق (نفس قواعد التطبيق) ---------- */
@@ -136,6 +141,15 @@ const HINTS=[["مواصلات",["SHELL","OMAN OIL","AL MAHA","ORPIC","PETROL","F
 ["ترفيه",["CINEMA","VOX","سينما"]]];
 const normMerchant=s=>String(s||"").toUpperCase().replace(/[^\p{L}\p{N} ]/gu," ").replace(/\s+/g," ").trim();
 const DEFAULT_CATS=["بقالة","مواصلات","سكن","ترفيه","فواتير","مطاعم ومقاهي","أخرى"];
+/* بصمة موحّدة للعملية نفسها مهما اختلف نصها (رسالة بنك أو تنبيه بريدي):
+   بنك + اتجاه + مبلغ + تاريخ + جهة، حتى لا تتسجل العملية مرتين من مسارين. */
+function canonicalFp(sum){
+  if(!sum||!(sum.amount>0))return "";
+  const dir=sum.transfer?"transfer":(sum.income?"in":"out");
+  const who=normMerchant(sum.name||"");
+  if(!who)return "";
+  return [sum.bank||"",dir,sum.amount.toFixed(3),sum.date||"",who].join("|");
+}
 function classifyBank(sum,text,cfg){
   const names=(cfg&&cfg.categories&&cfg.categories.length)?cfg.categories:DEFAULT_CATS;
   const learned=(cfg&&cfg.learned)||{};
@@ -330,7 +344,7 @@ async scheduled(event,env,ctx){
 async fetch(req,env,ctx){
   const url=new URL(req.url);
   if(req.method==="OPTIONS")return new Response(null,{headers:corsHeaders(req)});
-  if(url.pathname==="/health")return json(req,{ok:true,service:"masroufi-bank",push:true,autoClassify:true,noiseFilter:true,budgetAlerts:true,monthlySummary:true,connectionStatus:true,bankLogos:true,allOmanBanks:true,commercialBanksOnly:true,favoriteBanks:true,atmWithdrawal:true,cardPurchase:true,linkRotation:true,debitedTransfer:true,inboxV2:true,keyNormalized:true,partialBankMatch:true,bankNameRule:true,existingAutomationCompat:true});
+  if(url.pathname==="/health")return json(req,{ok:true,service:"masroufi-bank",push:true,autoClassify:true,noiseFilter:true,budgetAlerts:true,monthlySummary:true,connectionStatus:true,bankLogos:true,allOmanBanks:true,commercialBanksOnly:true,favoriteBanks:true,atmWithdrawal:true,cardPurchase:true,linkRotation:true,debitedTransfer:true,inboxV2:true,keyNormalized:true,partialBankMatch:true,bankNameRule:true,existingAutomationCompat:true,emailBackup:true,canonicalDedupe:true,graceDiagnostics:true});
   /* توافق مع الأتمتات الحالية كما هي: لو التصق رابطان في حقل الرابط أو زادت
      مسافة/علامة بعد المفتاح، نستخرج أول مفتاح سداسي عشري كامل بدل فتح صندوق
      يتيم بصمت. مفاتيح التطبيق ٤٨ حرفًا؛ رابطان ملتصقان بلا فاصل = ٩٦. */
@@ -405,7 +419,17 @@ async fetch(req,env,ctx){
     await env.INBOX.put("grace:"+newId,JSON.stringify({from:rawId,until}),{expirationTtl:60*60*24*31});
     return json(req,{ok:true,graceUntil:until});
   }
-  if(isOldLink&&aliasRec.ended)return json(req,{error:"link ended"},410);
+  if(isOldLink&&aliasRec.ended){
+    // تشخيص صامت لا يحدث بعد اليوم: أتمتة ما زالت على الرابط المنتهي تُسجَّل
+    // محاولتها في فحص الاتصال بدل أن تُرفض بلا أثر.
+    if(url.pathname==="/inbox"&&req.method==="POST"&&aliasRec.to){
+      try{const at=new Date().toISOString();
+        await env.INBOX.put("metafield:"+aliasRec.to+":lastOldLinkRejectedAt",JSON.stringify(at),{expirationTtl:60*60*24*180});
+        const old=JSON.parse(await env.INBOX.get("meta:"+aliasRec.to)||"{}");
+        await env.INBOX.put("meta:"+aliasRec.to,JSON.stringify({...old,lastOldLinkRejectedAt:at}),{expirationTtl:60*60*24*180});
+      }catch(e){}
+    }
+    return json(req,{error:"link ended"},410)}
   if(isOldLink&&!(url.pathname==="/inbox"&&req.method==="POST"))return json(req,{error:"rotated"},410);
   const id=isOldLink?await resolveAlias(rawId):rawId;
   if(!id)return json(req,{error:"link ended"},410);
@@ -539,6 +563,11 @@ async fetch(req,env,ctx){
     }
     const cfg=JSON.parse(await env.INBOX.get(cfgKey)||"null");
     const sum=summarize(text,senderStr);
+    const fp=canonicalFp(sum);
+    if(fp&&await env.INBOX.get("seenitem:"+id+":fp:"+await sha(fp))){
+      await touchMeta({lastReceivedAt:receivedAt,lastDuplicateAt:receivedAt,lastOutcome:"duplicate",...viaPatch(receivedAt)});
+      return json(req,{ok:true,duplicate:true,canonical:true});
+    }
     const senderBank=detectBank(senderStr);
     const decision={...classifyBank(sum,text,cfg),bank:senderBank||sum.bank};
     if(cfg&&cfg.auto===false)decision.auto=false;
@@ -547,6 +576,7 @@ async fetch(req,env,ctx){
     const item={id:Date.now()+"-"+h.slice(0,8),hash:h,text,at:receivedAt,decision,...(isOldLink?{viaOldLink:true}:{})};
     await env.INBOX.put("boxitem:"+id+":"+h,JSON.stringify(item),{expirationTtl:60*60*24*30});
     await env.INBOX.put("seenitem:"+id+":"+h,"1",{expirationTtl:60*60*24*90});
+    if(fp)await env.INBOX.put("seenitem:"+id+":fp:"+await sha(fp),"1",{expirationTtl:60*60*24*90});
     // إشعار فوري للعملية الجديدة فقط (المكرر لا يُشعِر)، ونتيجته تُسجَّل في فحص
     // الاتصال حتى يفرّق المستخدم بين «لم تصل» و«وصلت ولم يُرسل إشعارها».
     await touchMeta({lastReceivedAt:receivedAt,lastAcceptedAt:receivedAt,lastOutcome:decision.auto?"filed":"review",...viaPatch(receivedAt)});
