@@ -2,7 +2,7 @@
 const SB_URL="https://vpsoxbvafsmbphuszxnt.supabase.co";
 const SB_KEY="sb_publishable_MPCLUT72GUEjpXeV91x0Ow_rPvBAIwT";
 const WORKER="https://masroufi-bank.turki-k69.workers.dev";
-const VERSION="20261226-5";
+const VERSION="20261227-1";
 const VAPID_PUBLIC="BGsPMFMtajwctzBI3wVw8QYs5CYjWfRlSvvNnhDvV9P9KYs0alsWf_HE1CiSIBCIk3OWd07jQOf73M1S0yVz8YA";
 const $=s=>document.querySelector(s);
 const esc=s=>String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
@@ -353,7 +353,7 @@ async function enterRecovery(){
 function renderRecovery(){
   $("#bottomNav").hidden=true;
   const name=session?.user?.user_metadata?.username||"";
-  $("#app").innerHTML=`<div class="auth"><div class="auth-hero"><img class="brand-mark" src="icon-symbol-512.png?v=20261226-5" alt="مصروفي"><h1>مصروفي</h1><p>استعادة كلمة المرور</p></div>
+  $("#app").innerHTML=`<div class="auth"><div class="auth-hero"><img class="brand-mark" src="icon-symbol-512.png?v=20261227-1" alt="مصروفي"><h1>مصروفي</h1><p>استعادة كلمة المرور</p></div>
   <div class="card">
   <p style="line-height:1.9;font-weight:600;color:var(--muted)">${name?`أهلًا <b>${esc(name)}</b>، `:""}ضع كلمة مرور جديدة من اختيارك، وبعد حفظها تدخل حسابك مباشرة وبياناتك كما هي.</p>
   <label>كلمة المرور الجديدة</label><input id="recPass" type="password" autocomplete="new-password" placeholder="٦ أحرف على الأقل">
@@ -648,7 +648,7 @@ async function addPendingFromText(text,source,decision){
 
 /* ---------- العرض ---------- */
 function topBar(title,sub){
-  return `<div class="topbar"><div class="brand"><img class="brand-mark" src="icon-symbol-512.png?v=20261226-5" alt="مصروفي"><div><h1>${esc(title)}</h1><small>${esc(sub||"")}</small></div></div>
+  return `<div class="topbar"><div class="brand"><img class="brand-mark" src="icon-symbol-512.png?v=20261227-1" alt="مصروفي"><div><h1>${esc(title)}</h1><small>${esc(sub||"")}</small></div></div>
   <button class="icon-btn" data-act="review" aria-label="بانتظار المراجعة" style="color:var(--deep)">${icon("bell")}${pending.length?`<span class="badge">${pending.length}</span>`:""}</button></div>`;
 }
 function txRow(t){
@@ -890,13 +890,15 @@ function bankSecret(){let s=localStorage.getItem("masroufi_bank_secret");if(!s){
    ويُستعاد عند كل دخول، ويمكن استرجاع رابط الأتمتات القديم بلصقه في الإعدادات. */
 const validBankSecret=s=>/^[a-f0-9]{32,128}$/i.test(String(s||""));
 async function persistBankSecret(s){
+  s=String(s).toLowerCase();
   try{const u=await sb("/auth/v1/user",{method:"PUT",body:JSON.stringify({data:{...(session.user.user_metadata||{}),masroufi_bank_secret:s}})});
-    if(u&&u.user_metadata)session.user.user_metadata=u.user_metadata;
-    localStorage.setItem("masroufi_session",JSON.stringify(session));}catch(e){}
+    if(!u||!u.user_metadata||String(u.user_metadata.masroufi_bank_secret||"").toLowerCase()!==s)return false;
+    session.user.user_metadata=u.user_metadata;
+    localStorage.setItem("masroufi_session",JSON.stringify(session));return true}catch(e){return false}
 }
 async function syncBankSecretWithAccount(){
   const meta=session?.user?.user_metadata?.masroufi_bank_secret;
-  if(validBankSecret(meta)){if(localStorage.getItem("masroufi_bank_secret")!==meta)localStorage.setItem("masroufi_bank_secret",meta);return}
+  if(validBankSecret(meta)){const key=String(meta).toLowerCase();if(localStorage.getItem("masroufi_bank_secret")!==key)localStorage.setItem("masroufi_bank_secret",key);return}
   await persistBankSecret(bankSecret());
 }
 async function ensurePushRegistered(){
@@ -908,8 +910,14 @@ async function ensurePushRegistered(){
 async function restoreBankLink(raw){
   const m=String(raw||"").match(/[?&]key=([a-f0-9]{32,128})/i)||String(raw||"").trim().match(/^([a-f0-9]{32,128})$/i);
   if(!m||!validBankSecret(m[1])){toast("الصق رابط الاستقبال كاملًا من إحدى أتمتاتك في الاختصارات");return false}
-  localStorage.setItem("masroufi_bank_secret",m[1].toLowerCase());
-  await persistBankSecret(m[1].toLowerCase());
+  const previous=localStorage.getItem("masroufi_bank_secret");
+  const restored=m[1].toLowerCase();
+  localStorage.setItem("masroufi_bank_secret",restored);
+  if(!await persistBankSecret(restored)){
+    if(previous)localStorage.setItem("masroufi_bank_secret",previous);else localStorage.removeItem("masroufi_bank_secret");
+    toast("تعذر حفظ الرابط في حسابك، فلم يتغير رابط التطبيق. جرّب الاستعادة مرة أخرى");
+    return false;
+  }
   await ensurePushRegistered();
   await syncBankConfig();
   render();
@@ -967,7 +975,7 @@ function renderSettings(){
 }
 function renderConfirmEmail(email){
   $("#bottomNav").hidden=true;
-  $("#app").innerHTML=`<div class="auth"><div class="auth-hero"><img class="brand-mark" src="icon-symbol-512.png?v=20261226-5" alt="مصروفي"><h1>مصروفي</h1><p>تأكيد البريد الإلكتروني</p></div>
+  $("#app").innerHTML=`<div class="auth"><div class="auth-hero"><img class="brand-mark" src="icon-symbol-512.png?v=20261227-1" alt="مصروفي"><h1>مصروفي</h1><p>تأكيد البريد الإلكتروني</p></div>
   <div class="card">
   <div class="info" style="line-height:1.9;text-align:start">أرسلنا رابط التأكيد إلى بريدك <b dir="ltr">${esc(email)}</b>، افتحه ثم سجّل دخولك. إن لم تجد الرسالة ابحث في «البريد غير المرغوب».</div>
   <div id="confirmMsg"></div>
@@ -988,7 +996,7 @@ function renderConfirmEmail(email){
   };
 }
 function renderAuth(){
-  $("#app").innerHTML=`<div class="auth"><div class="auth-hero"><img class="brand-mark" src="icon-symbol-512.png?v=20261226-5" alt="مصروفي"><h1>مصروفي</h1><p>مصروفاتك مرتبة، ورسائل بنكك تُسجَّل عنك</p></div>
+  $("#app").innerHTML=`<div class="auth"><div class="auth-hero"><img class="brand-mark" src="icon-symbol-512.png?v=20261227-1" alt="مصروفي"><h1>مصروفي</h1><p>مصروفاتك مرتبة، ورسائل بنكك تُسجَّل عنك</p></div>
   <div class="card"><div class="seg"><button id="tabLogin" class="on-inc">تسجيل الدخول</button><button id="tabSignup">حساب جديد</button></div>
   <label id="authUserLabel">اسم المستخدم أو البريد الإلكتروني</label><input id="authUser" autocomplete="username" placeholder="اسمك أو بريدك">
   <div id="emailRow" hidden><label>البريد الإلكتروني</label><input id="authEmail" type="email" autocomplete="email" inputmode="email" dir="ltr" style="text-align:left" placeholder="name@example.com">
