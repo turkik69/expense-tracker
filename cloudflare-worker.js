@@ -19,8 +19,7 @@ const concat=(...arrs)=>{const n=arrs.reduce((a,x)=>a+x.length,0);const out=new 
 /* ---------- كشف البنك من صيغة رسالته (نفس قواعد التطبيق) ---------- */
 const BANK_NAMES={bankmuscat:"بنك مسقط",oab:"بنك عمان العربي",nbo:"البنك الوطني العماني",sohar:"صحار الدولي",dhofar:"بنك ظفار",ahli:"البنك الأهلي",housing:"بنك الإسكان العماني",development:"بنك التنمية",oib:"بنك الاستثمار العماني",nizwa:"بنك نزوى",alizz:"بنك العز الإسلامي",meethaq:"ميثاق للصيرفة الإسلامية",muzn:"مزن للصيرفة الإسلامية",soharislamic:"صحار الإسلامي",maisarah:"ميسرة للخدمات المصرفية الإسلامية",ahliislamic:"الأهلي الإسلامي",fab:"بنك أبوظبي الأول",qnb:"بنك قطر الوطني",mashreq:"بنك المشرق",hsbc:"بنك إتش إس بي سي الشرق الأوسط – فرع عُمان",stanchart:"بنك ستاندرد تشارترد",gib:"بنك الخليج الدولي",beirut:"بنك بيروت",sbi:"ستيت بنك أوف إنديا",melli:"بنك ملي إيران",saderat:"بنك صادرات إيران"};
 function detectBank(raw){
-  const t=" "+String(raw||"").replace(/ـ/g,"").replace(/\s+/g," ")+" ";
-  // النوافذ الإسلامية وبقية البنوك: بالاسم الصريح في الرسالة فقط، بلا تخمين صيغ
+  const t=" "+String(raw||"").replace(/ـ/g,"").replace(/\s+/g," ")+" ";  // النوافذ الإسلامية وبقية البنوك: بالاسم الصريح في الرسالة فقط، بلا تخمين صيغ
   if(/ميثاق|meethaq/i.test(t))return "meethaq";
   if(/مزن للصيرفة|muzn/i.test(t))return "muzn";
   if(/صحار الإسلامي|sohar islamic/i.test(t))return "soharislamic";
@@ -34,6 +33,15 @@ function detectBank(raw){
   if(/بنك مسقط|bank\s?muscat|OMBMCT|you have (?:sent|received|withdrawn)|is (?:credited|debited) (?:to|from) your a\/c|new available balance|card of a\/c|avl\.?\s*bal|withdrawn from your a\/c/i.test(t))return "bankmuscat";
   if(/البنك الوطني|\bNBO\b|تم خصم\s*OMR|تم إيداع\s*OMR|تم ايداع\s*OMR|رصيدك الآن\s*OMR/i.test(t))return "nbo";
   if(/عمان العربي|oman arab|لحسابكم|من حسابكم|بطاقة الخصم المباشر|شراء\s*(?:إلكتروني|الكتروني|إلكترون|الكترون)/i.test(t))return "oab";
+  // كشف جزئي: بعض حروف اسم البنك تكفي (SoharIntl/Sohar.Intl/bankmuscat/مسقط/الوطني/العربي)
+  // بعد تجريد المسافات والنقاط وعلامات الترقيم وحالة الأحرف، مع حرّاس ضد النسبة الخاطئة.
+  const c=t.toLowerCase().replace(/[^a-z0-9\u0600-\u06FF]/g,"");
+  if(c.includes("soharislamic")||c.includes("صحارالاسلامي")||c.includes("صحارالإسلامي"))return "soharislamic";
+  if(c.includes("ahliislamic")||c.includes("الأهليالاسلامي")||c.includes("الأهليالإسلامي"))return "ahliislamic";
+  if(c.includes("sohar")||c.includes("صحار"))return "sohar";
+  if(c.includes("omanarab")||c.includes("عمانالعربي")||c.includes("العربي"))return "oab";
+  if(c.includes("muscat")||c.includes("مسقط"))return "bankmuscat";
+  if((c.includes("nbo")||c.includes("الوطني"))&&!c.includes("قطر"))return "nbo";
   return "";
 }
 
@@ -308,7 +316,7 @@ async scheduled(event,env,ctx){
 async fetch(req,env,ctx){
   const url=new URL(req.url);
   if(req.method==="OPTIONS")return new Response(null,{headers:corsHeaders(req)});
-  if(url.pathname==="/health")return json(req,{ok:true,service:"masroufi-bank",push:true,autoClassify:true,noiseFilter:true,budgetAlerts:true,monthlySummary:true,connectionStatus:true,bankLogos:true,allOmanBanks:true,commercialBanksOnly:true,favoriteBanks:true,atmWithdrawal:true,cardPurchase:true,linkRotation:true,debitedTransfer:true,inboxV2:true,keyNormalized:true});
+  if(url.pathname==="/health")return json(req,{ok:true,service:"masroufi-bank",push:true,autoClassify:true,noiseFilter:true,budgetAlerts:true,monthlySummary:true,connectionStatus:true,bankLogos:true,allOmanBanks:true,commercialBanksOnly:true,favoriteBanks:true,atmWithdrawal:true,cardPurchase:true,linkRotation:true,debitedTransfer:true,inboxV2:true,keyNormalized:true,partialBankMatch:true});
   const key=(url.searchParams.get("key")||"").trim().toLowerCase();
   if(key.length<32)return json(req,{error:"unauthorized"},401);
   const rawId=await sha(key);
@@ -498,7 +506,8 @@ async fetch(req,env,ctx){
     }
     const cfg=JSON.parse(await env.INBOX.get(cfgKey)||"null");
     const sum=summarize(text);
-    const decision={...classifyBank(sum,text,cfg),bank:sum.bank};
+    const senderBank=detectBank(String(body.sender||"").slice(0,80));
+    const decision={...classifyBank(sum,text,cfg),bank:senderBank||sum.bank};
     if(cfg&&cfg.auto===false)decision.auto=false;
     const budgetAlerts=applyBudgetArrival(cfg,sum,decision);
     if(budgetAlerts.length)await env.INBOX.put(cfgKey,JSON.stringify(cfg));
