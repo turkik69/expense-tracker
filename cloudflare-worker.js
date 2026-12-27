@@ -308,8 +308,8 @@ async scheduled(event,env,ctx){
 async fetch(req,env,ctx){
   const url=new URL(req.url);
   if(req.method==="OPTIONS")return new Response(null,{headers:corsHeaders(req)});
-  if(url.pathname==="/health")return json(req,{ok:true,service:"masroufi-bank",push:true,autoClassify:true,noiseFilter:true,budgetAlerts:true,monthlySummary:true,connectionStatus:true,bankLogos:true,allOmanBanks:true,commercialBanksOnly:true,favoriteBanks:true,atmWithdrawal:true,cardPurchase:true,linkRotation:true,debitedTransfer:true,inboxV2:true});
-  const key=url.searchParams.get("key")||"";
+  if(url.pathname==="/health")return json(req,{ok:true,service:"masroufi-bank",push:true,autoClassify:true,noiseFilter:true,budgetAlerts:true,monthlySummary:true,connectionStatus:true,bankLogos:true,allOmanBanks:true,commercialBanksOnly:true,favoriteBanks:true,atmWithdrawal:true,cardPurchase:true,linkRotation:true,debitedTransfer:true,inboxV2:true,keyNormalized:true});
+  const key=(url.searchParams.get("key")||"").trim().toLowerCase();
   if(key.length<32)return json(req,{error:"unauthorized"},401);
   const rawId=await sha(key);
   /* تدوير الرابط السري: الجديد هو المرجع (صندوق/إشعارات/إعدادات تُرحَّل إليه)،
@@ -330,7 +330,7 @@ async fetch(req,env,ctx){
   const isOldLink=!!aliasRec;
   if(url.pathname==="/rotate"&&req.method==="POST"){
     let body={};try{body=await req.json()}catch(e){}
-    const newKey=String(body.newKey||"").toLowerCase();
+    const newKey=String(body.newKey||"").trim().toLowerCase();
     if(!/^[a-f0-9]{32,128}$/.test(newKey))return json(req,{error:"bad new key"},400);
     const newId=await sha(newKey);
     if(newId===rawId)return json(req,{error:"same key"},400);
