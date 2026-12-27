@@ -330,8 +330,13 @@ async scheduled(event,env,ctx){
 async fetch(req,env,ctx){
   const url=new URL(req.url);
   if(req.method==="OPTIONS")return new Response(null,{headers:corsHeaders(req)});
-  if(url.pathname==="/health")return json(req,{ok:true,service:"masroufi-bank",push:true,autoClassify:true,noiseFilter:true,budgetAlerts:true,monthlySummary:true,connectionStatus:true,bankLogos:true,allOmanBanks:true,commercialBanksOnly:true,favoriteBanks:true,atmWithdrawal:true,cardPurchase:true,linkRotation:true,debitedTransfer:true,inboxV2:true,keyNormalized:true,partialBankMatch:true,bankNameRule:true});
-  const key=(url.searchParams.get("key")||"").trim().toLowerCase();
+  if(url.pathname==="/health")return json(req,{ok:true,service:"masroufi-bank",push:true,autoClassify:true,noiseFilter:true,budgetAlerts:true,monthlySummary:true,connectionStatus:true,bankLogos:true,allOmanBanks:true,commercialBanksOnly:true,favoriteBanks:true,atmWithdrawal:true,cardPurchase:true,linkRotation:true,debitedTransfer:true,inboxV2:true,keyNormalized:true,partialBankMatch:true,bankNameRule:true,existingAutomationCompat:true});
+  /* توافق مع الأتمتات الحالية كما هي: لو التصق رابطان في حقل الرابط أو زادت
+     مسافة/علامة بعد المفتاح، نستخرج أول مفتاح سداسي عشري كامل بدل فتح صندوق
+     يتيم بصمت. مفاتيح التطبيق ٤٨ حرفًا؛ رابطان ملتصقان بلا فاصل = ٩٦. */
+  const rawKey=(url.searchParams.get("key")||"").trim().toLowerCase();
+  const keyRun=(rawKey.match(/[a-f0-9]{32,}/)||[""])[0];
+  const key=keyRun.length===96||keyRun.length>128?keyRun.slice(0,48):keyRun;
   if(key.length<32)return json(req,{error:"unauthorized"},401);
   const rawId=await sha(key);
   /* تدوير الرابط السري: الجديد هو المرجع (صندوق/إشعارات/إعدادات تُرحَّل إليه)،
@@ -501,26 +506,40 @@ async fetch(req,env,ctx){
       ignoredTotal:parseInt(await env.INBOX.get(ignKey)||"0",10)});
   }
   if(url.pathname==="/inbox"&&req.method==="POST"){
-    let body={};try{body=await req.json()}catch(e){}
-    const text=String(body.text||body.message||"").trim().slice(0,2000);
+    /* توافق مع إجراءات الاختصارات الحالية مهما كان شكل إرسالها: JSON بحقل
+       text وحده أو مع sender، أو قيمة متداخلة (محتوى/مرسل ككائن)، أو نموذج،
+       أو نص خام. لا نطلب من المستخدم تعديل أتمتته لتناسب الخادم. */
+    let body={};const rawBody=await req.text().catch(()=>"");
+    try{body=JSON.parse(rawBody||"{}")}catch(e){
+      const form=new URLSearchParams(rawBody);
+      if(form.get("text")||form.get("message"))body={text:form.get("text")||form.get("message"),sender:form.get("sender")||""};
+      else if(rawBody.trim())body={text:rawBody};
+    }
+    if(!body||typeof body!=="object")body={text:String(body||"")};
+    const pickStr=v=>{
+      if(typeof v==="string")return v;
+      if(v&&typeof v==="object")return pickStr(v.content??v.text??v.message??v.body??v.value??v.name??v.address??"");
+      return v==null?"":String(v)};
+    const text=pickStr(body.text??body.message??body.content??body.body).trim().slice(0,2000);
+    const senderStr=pickStr(body.sender??body.from).slice(0,80);
     if(!text)return json(req,{error:"empty"},400);
     const receivedAt=new Date().toISOString();
-    if(isBankNoise(text,String(body.sender||"").slice(0,80))){
+    if(isBankNoise(text,senderStr)){
       // إعلان/صيانة/اكتتاب/رمز دخول: تجاهل كلي بلا تخزين محتوى ولا إشعار (عدّاد إجمالي فقط)
       const n=parseInt(await env.INBOX.get(ignKey)||"0",10)+1;
       await env.INBOX.put(ignKey,String(n));
       await touchMeta({lastReceivedAt:receivedAt,lastIgnoredAt:receivedAt,lastOutcome:"ignored",...viaPatch(receivedAt)});
       return json(req,{ok:true,ignored:true});
     }
-    const h=await sha(text.toLowerCase());
+    const h=await sha(text.toLowerCase().replace(/\s+/g," "));
     const seenLegacy=JSON.parse(await env.INBOX.get(seenKey)||"[]");
     if(seenLegacy.includes(h)||await env.INBOX.get("seenitem:"+id+":"+h)||await env.INBOX.get("boxitem:"+id+":"+h)){
       await touchMeta({lastReceivedAt:receivedAt,lastDuplicateAt:receivedAt,lastOutcome:"duplicate",...viaPatch(receivedAt)});
       return json(req,{ok:true,duplicate:true});
     }
     const cfg=JSON.parse(await env.INBOX.get(cfgKey)||"null");
-    const sum=summarize(text,String(body.sender||"").slice(0,80));
-    const senderBank=detectBank(String(body.sender||"").slice(0,80));
+    const sum=summarize(text,senderStr);
+    const senderBank=detectBank(senderStr);
     const decision={...classifyBank(sum,text,cfg),bank:senderBank||sum.bank};
     if(cfg&&cfg.auto===false)decision.auto=false;
     const budgetAlerts=applyBudgetArrival(cfg,sum,decision);
@@ -532,7 +551,7 @@ async fetch(req,env,ctx){
     // الاتصال حتى يفرّق المستخدم بين «لم تصل» و«وصلت ولم يُرسل إشعارها».
     await touchMeta({lastReceivedAt:receivedAt,lastAcceptedAt:receivedAt,lastOutcome:decision.auto?"filed":"review",...viaPatch(receivedAt)});
     ctx.waitUntil((async()=>{const subsFound=(await gatherSubs(env,id)).length;
-      const sent=await notifyAll(env,id,pushPayload(text,decision,String(body.sender||"").slice(0,80)));
+      const sent=await notifyAll(env,id,pushPayload(text,decision,senderStr));
       await touchMeta({lastPushAt:new Date().toISOString(),lastPushSent:sent,lastPushSubs:subsFound});
       for(const a of budgetAlerts)await notifyAll(env,id,budgetAlertPayload(a))})().catch(()=>{}));
     return json(req,{ok:true,queued:(await readItems()).length,budgetAlerts:budgetAlerts.length});
