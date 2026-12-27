@@ -2,7 +2,7 @@
 const SB_URL="https://vpsoxbvafsmbphuszxnt.supabase.co";
 const SB_KEY="sb_publishable_MPCLUT72GUEjpXeV91x0Ow_rPvBAIwT";
 const WORKER="https://masroufi-bank.turki-k69.workers.dev";
-const VERSION="20261227-2";
+const VERSION="20261227-3";
 const VAPID_PUBLIC="BGsPMFMtajwctzBI3wVw8QYs5CYjWfRlSvvNnhDvV9P9KYs0alsWf_HE1CiSIBCIk3OWd07jQOf73M1S0yVz8YA";
 const $=s=>document.querySelector(s);
 const esc=s=>String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
@@ -156,7 +156,8 @@ function bankTile(id,sm){
 }
 /* ---------- السحب النقدي: تحويل من البنك إلى محفظة النقدي، لا مصروف ---------- */
 const TRANSFER_CAT="سحب نقدي";
-const isTransfer=t=>!!t&&t.type!=="income"&&t.category===TRANSFER_CAT;
+const OWN_CAT="تحويل بين حساباتي";
+const isTransfer=t=>!!t&&(t.category===OWN_CAT||(t.type!=="income"&&t.category===TRANSFER_CAT));
 function isAtmWithdrawal(text){
   const t=" "+String(text||"").replace(/ـ/g,"").replace(/\s+/g," ")+" ";
   if(/سحب\s*نقدي|سحب\s*من\s*(?:ال)?صراف|صراف\s*(?:آلي|الي)|عملية\s*سحب|تم\s*سحب|سحب\s*مبلغ/i.test(t))return true;
@@ -178,8 +179,8 @@ function detectBank(text){
   if(/العز الإسلامي|alizz|al izz/i.test(t))return "alizz";
   if(/بنك ظفار|bank ?dhofar/i.test(t))return "dhofar";
   if(/البنك الأهلي|ahli ?bank/i.test(t))return "ahli";
-  if(/بنك مسقط|bank\s?muscat|OMBMCT|you have (?:sent|received|withdrawn)|is credited to your a\/c|new available balance|card of a\/c|avl\.?\s*bal|withdrawn from your a\/c/i.test(t))return "bankmuscat";
-  if(/صحار|sohar|MIN BAL CHRG|\bas TRF\/|\bCREDITED\b.*?available balance|debited.*?available balance/i.test(t))return "sohar";
+  if(/صحار|sohar|MIN BAL CHRG|\bas (?:TRF|POS|ECOM)\/|account\s+\S+\s+is credited/i.test(t))return "sohar";
+  if(/بنك مسقط|bank\s?muscat|OMBMCT|you have (?:sent|received|withdrawn)|is (?:credited|debited) (?:to|from) your a\/c|new available balance|card of a\/c|avl\.?\s*bal|withdrawn from your a\/c/i.test(t))return "bankmuscat";
   if(/البنك الوطني|\bNBO\b|تم خصم\s*OMR|تم إيداع\s*OMR|تم ايداع\s*OMR|رصيدك الآن\s*OMR/i.test(t))return "nbo";
   if(/عمان العربي|oman arab|لحسابكم|من حسابكم|بطاقة الخصم المباشر|شراء\s*(?:إلكتروني|الكتروني|إلكترون|الكترون)/i.test(t))return "oab";
   return "";
@@ -353,7 +354,7 @@ async function enterRecovery(){
 function renderRecovery(){
   $("#bottomNav").hidden=true;
   const name=session?.user?.user_metadata?.username||"";
-  $("#app").innerHTML=`<div class="auth"><div class="auth-hero"><img class="brand-mark" src="icon-symbol-512.png?v=20261227-2" alt="مصروفي"><h1>مصروفي</h1><p>استعادة كلمة المرور</p></div>
+  $("#app").innerHTML=`<div class="auth"><div class="auth-hero"><img class="brand-mark" src="icon-symbol-512.png?v=20261227-3" alt="مصروفي"><h1>مصروفي</h1><p>استعادة كلمة المرور</p></div>
   <div class="card">
   <p style="line-height:1.9;font-weight:600;color:var(--muted)">${name?`أهلًا <b>${esc(name)}</b>، `:""}ضع كلمة مرور جديدة من اختيارك، وبعد حفظها تدخل حسابك مباشرة وبياناتك كما هي.</p>
   <label>كلمة المرور الجديدة</label><input id="recPass" type="password" autocomplete="new-password" placeholder="٦ أحرف على الأقل">
@@ -539,7 +540,7 @@ function classifyBank(p,text,catNames,learned){
     if(cat)return{auto:true,category:cat,note:merchant||"رسوم بنكية",reason:"رسوم بنكية"};
     return review("لا تصنيف مناسب للرسوم");
   }
-  if(!merchant)return review("الجهة غير واضحة");
+  if(!merchant){const r=review("الجهة غير واضحة");if(/debited|خصم|sent|transferred/i.test(t))r.note="تحويل صادر";return r}
   const learnedCat=(learned||{})[normMerchant(merchant)];
   if(learnedCat&&has(learnedCat))return{auto:true,category:learnedCat,note:merchant,reason:"صنّفتها بنفسك من قبل"};
   const up=merchant.toUpperCase();
@@ -631,6 +632,19 @@ async function addPendingFromText(text,source,decision){
   const h=await hashText(text);
   if(seenHashes.includes(h)||pending.some(p=>p.hash===h))return"dup";
   const p=parseBank(text);
+  // تحويل بين حساباته: خصم من بنك وإيداع بنفس المبلغ والتاريخ في بنك آخر
+  // (رسالتا البنكين) لا يُحسب مصروفًا ودخلًا معًا؛ يُعلَّم الطرفان تحويلًا
+  // ويبقيان بانتظار مراجعته ليؤكد قبل الاعتماد.
+  const pairBank=p.bank||detectBank(text);
+  const pair=(!p.transfer&&p.amount>0&&pairBank)?pending.find(x=>!x.transfer&&x.amount===p.amount&&
+    x.date===p.date&&x.type!==p.type&&(x.bank||detectBank(x.raw||""))&&
+    (x.bank||detectBank(x.raw||""))!==pairBank):null;
+  if(pair){
+    pair.transfer=true;pair.ownTransfer=true;pair.category=OWN_CAT;
+    pending.unshift({id:Date.now()+"-"+Math.random().toString(36).slice(2,7),hash:h,raw:text.trim(),source,...p,
+      transfer:true,ownTransfer:true,bank:pairBank,category:OWN_CAT});
+    savePending();return"ok";
+  }
   let cls=decision&&typeof decision.auto==="boolean"?decision:classifyBank(p,text);
   if(p.transfer||(decision&&decision.transfer))cls={auto:true,category:TRANSFER_CAT,note:TRANSFER_CAT,reason:"سحب نقدي من الصراف",transfer:true};
   if(autoClassifyOn()&&cls.auto&&session){
@@ -648,7 +662,7 @@ async function addPendingFromText(text,source,decision){
 
 /* ---------- العرض ---------- */
 function topBar(title,sub){
-  return `<div class="topbar"><div class="brand"><img class="brand-mark" src="icon-symbol-512.png?v=20261227-2" alt="مصروفي"><div><h1>${esc(title)}</h1><small>${esc(sub||"")}</small></div></div>
+  return `<div class="topbar"><div class="brand"><img class="brand-mark" src="icon-symbol-512.png?v=20261227-3" alt="مصروفي"><div><h1>${esc(title)}</h1><small>${esc(sub||"")}</small></div></div>
   <button class="icon-btn" data-act="review" aria-label="بانتظار المراجعة" style="color:var(--deep)">${icon("bell")}${pending.length?`<span class="badge">${pending.length}</span>`:""}</button></div>`;
 }
 function txRow(t){
@@ -881,7 +895,7 @@ async function updateConnectionStatus(){
     if(!r.ok)throw new Error("status");
     const d=await r.json();
     const outcome={filed:"سُجّلت تلقائيًا",review:"بانتظار المراجعة",duplicate:"مكررة (لم تُشعِر)",ignored:"متجاهلة (إعلان/تنبيه)"}[d.lastOutcome]||"—";
-    el.innerHTML="آخر رسالة وصلت من أتمتاتك: <b>"+esc(fmtConnTime(d.lastReceivedAt))+"</b><br>آخر عملية مقبولة: <b>"+esc(fmtConnTime(d.lastAcceptedAt))+"</b> · نتيجتها: <b>"+esc(outcome)+"</b><br>رسائل منتظرة في الصندوق: <b>"+esc(d.queued??0)+"</b> · اشتراكات إشعارات مسجلة: <b>"+esc(d.pushSubscriptions??0)+"</b><br>آخر إشعار تجريبي: <b>"+esc(fmtConnTime(d.lastTestPushAt))+"</b>"+(d.lastTestPushAt?" · أُرسل إلى <b>"+esc(d.lastTestPushSent??0)+"</b> جهاز":"")+"<br><small>إن وصلتك رسالة بنك ولم يتغير «آخر رسالة وصلت»، فالأتمتة لم تنطلق أو رابطها مختلف.</small>";
+    el.innerHTML="آخر رسالة وصلت من أتمتاتك: <b>"+esc(fmtConnTime(d.lastReceivedAt))+"</b><br>آخر عملية مقبولة: <b>"+esc(fmtConnTime(d.lastAcceptedAt))+"</b> · نتيجتها: <b>"+esc(outcome)+"</b><br>رسائل منتظرة في الصندوق: <b>"+esc(d.queued??0)+"</b> · اشتراكات إشعارات مسجلة: <b>"+esc(d.pushSubscriptions??0)+"</b><br>آخر إشعار تجريبي: <b>"+esc(fmtConnTime(d.lastTestPushAt))+"</b>"+(d.lastTestPushAt?" · أُرسل إلى <b>"+esc(d.lastTestPushSent??0)+"</b> جهاز":"")+(d.lastPushAt?"<br>إشعار آخر عملية: <b>"+esc(fmtConnTime(d.lastPushAt))+"</b> · أُرسل إلى <b>"+esc(d.lastPushSent??0)+"</b> جهاز"+((d.lastPushSent??0)===0?" — ⚠️ وصلت العملية ولم يخرج إشعارها: فعّل الإشعارات من قسمها أسفل ثم «إرسال إشعار تجريبي»":""):"")+(d.lastReceivedViaNewAt?"<br>آخر رسالة عبر الرابط الجديد: <b>"+esc(fmtConnTime(d.lastReceivedViaNewAt))+"</b>":"")+"<br><small>إن وصلتك رسالة بنك ولم يتغير «آخر رسالة وصلت»، فالأتمتة لم تنطلق أو رابطها مختلف.</small>";
     const gb=$("#graceBox"),eb=$("#endGraceBtn");
     if(gb&&eb){
       if(d.graceUntil){gb.hidden=false;eb.hidden=false;
@@ -1021,7 +1035,7 @@ function renderSettings(){
 }
 function renderConfirmEmail(email){
   $("#bottomNav").hidden=true;
-  $("#app").innerHTML=`<div class="auth"><div class="auth-hero"><img class="brand-mark" src="icon-symbol-512.png?v=20261227-2" alt="مصروفي"><h1>مصروفي</h1><p>تأكيد البريد الإلكتروني</p></div>
+  $("#app").innerHTML=`<div class="auth"><div class="auth-hero"><img class="brand-mark" src="icon-symbol-512.png?v=20261227-3" alt="مصروفي"><h1>مصروفي</h1><p>تأكيد البريد الإلكتروني</p></div>
   <div class="card">
   <div class="info" style="line-height:1.9;text-align:start">أرسلنا رابط التأكيد إلى بريدك <b dir="ltr">${esc(email)}</b>، افتحه ثم سجّل دخولك. إن لم تجد الرسالة ابحث في «البريد غير المرغوب».</div>
   <div id="confirmMsg"></div>
@@ -1042,7 +1056,7 @@ function renderConfirmEmail(email){
   };
 }
 function renderAuth(){
-  $("#app").innerHTML=`<div class="auth"><div class="auth-hero"><img class="brand-mark" src="icon-symbol-512.png?v=20261227-2" alt="مصروفي"><h1>مصروفي</h1><p>مصروفاتك مرتبة، ورسائل بنكك تُسجَّل عنك</p></div>
+  $("#app").innerHTML=`<div class="auth"><div class="auth-hero"><img class="brand-mark" src="icon-symbol-512.png?v=20261227-3" alt="مصروفي"><h1>مصروفي</h1><p>مصروفاتك مرتبة، ورسائل بنكك تُسجَّل عنك</p></div>
   <div class="card"><div class="seg"><button id="tabLogin" class="on-inc">تسجيل الدخول</button><button id="tabSignup">حساب جديد</button></div>
   <label id="authUserLabel">اسم المستخدم أو البريد الإلكتروني</label><input id="authUser" autocomplete="username" placeholder="اسمك أو بريدك">
   <div id="emailRow" hidden><label>البريد الإلكتروني</label><input id="authEmail" type="email" autocomplete="email" inputmode="email" dir="ltr" style="text-align:left" placeholder="name@example.com">
@@ -1114,7 +1128,7 @@ function renderAuth(){
 /* ---------- النوافذ ---------- */
 function openSheet(html){$("#sheetRoot").innerHTML=`<div class="sheet-back" data-act="closeSheet"><div class="sheet"><div class="sheet-grab"></div>${html}</div></div>`}
 function closeSheet(){$("#sheetRoot").innerHTML=""}
-function catOptions(sel){const extra=sel===TRANSFER_CAT&&!cats.some(c=>c.name===TRANSFER_CAT)?`<option selected>${TRANSFER_CAT}</option>`:"";return extra+cats.map(c=>`<option ${c.name===sel?"selected":""}>${esc(c.name)}</option>`).join("")}
+function catOptions(sel){const extra=[TRANSFER_CAT,OWN_CAT].filter(c=>sel===c&&!cats.some(x=>x.name===c)).map(c=>`<option selected>${c}</option>`).join("");return extra+cats.map(c=>`<option ${c.name===sel?"selected":""}>${esc(c.name)}</option>`).join("")}
 function openPaste(){
   openSheet(`<h2>لصق رسالة البنك</h2><p class="hint">الصق نص رسالة البنك كما وصلتك: الواضحة تُسجَّل في تصنيفها الصحيح، والمبهمة تنتظر مراجعتك، والإعلانية تُتجاهل.</p>
   <textarea id="smsText" rows="5" placeholder="مثال: تم خصم OMR 12.500 لدى LULU HYPERMARKET بتاريخ 2026-12-23. الرصيد OMR 340.200"></textarea>
@@ -1127,7 +1141,7 @@ function openReview(){
   openSheet(`<h2>بانتظار المراجعة (${pending.length})</h2><p class="hint">عدّل العنصر المصروف لأجله والتصنيف والمبلغ، ثم اعتمد العملية لتُحسب في مصروفاتك.</p>
   ${pending.map(p=>`<div class="card review-card" data-pid="${p.id}">
     <span class="pill">${icon("bank",2)} ${p.source==="shortcut"?"وصلت تلقائيًا من البنك":"رسالة ملصوقة"}</span>
-    ${p.transfer?`<span class="pill pill-trf">⇄ سحب نقدي — تحويل إلى محفظة النقدي، لا يُحسب مصروفًا</span>`:""}
+    ${p.transfer?`<span class="pill pill-trf">⇄ ${p.ownTransfer?"تحويل بين حساباتك — لا يُحسب مصروفًا ولا دخلًا":"سحب نقدي — تحويل إلى محفظة النقدي، لا يُحسب مصروفًا"}</span>`:""}
     <label>المبلغ (ر.ع)</label><input class="p-amt" inputmode="decimal" value="${p.amount??""}" placeholder="لم يُستخرج، اكتبه">
     <label>${p.type==="income"?"من أين دخل المبلغ / المرسِل":p.transfer?"ملاحظة":"العنصر المصروف لأجله / الجهة"}</label><input class="p-note" value="${esc(p.merchant||"")}" placeholder="${p.type==="income"?"اسم الشخص أو الجهة المرسِلة":"مثال: وقود، راشن، فاتورة"}">
     ${p.transfer?"":`<label>التصنيف</label><select class="p-cat">${catOptions(p.category)}</select>`}
@@ -1207,10 +1221,10 @@ document.addEventListener("click",async e=>{
       const card=el.closest("[data-pid]"),p=pending.find(x=>x.id===id);
       const amount=parseFloat(card.querySelector(".p-amt").value);
       if(!amount||amount<=0){toast("اكتب المبلغ أولًا");return}
-      const row={type:p.transfer?"expense":p.type,amount,category:p.transfer?TRANSFER_CAT:p.type==="income"?"دخل":card.querySelector(".p-cat").value,note:card.querySelector(".p-note").value.trim()||(p.transfer?TRANSFER_CAT:""),date:card.querySelector(".p-date").value||today(),user_id:userId};
+      const row={type:p.transfer?"expense":p.type,amount,category:p.transfer?(p.ownTransfer?OWN_CAT:TRANSFER_CAT):p.type==="income"?"دخل":card.querySelector(".p-cat").value,note:card.querySelector(".p-note").value.trim()||(p.transfer?(p.ownTransfer?OWN_CAT:TRANSFER_CAT):""),date:card.querySelector(".p-date").value||today(),user_id:userId};
       const saved=await insertTx(row,p.bank||detectBank(p.raw||""));
       if(saved)txs.unshift(saved);seenHashes.push(p.hash);pending=pending.filter(x=>x.id!==id);savePending();
-      toast(p.transfer?"سُجّل السحب النقدي تحويلًا إلى محفظة النقدي":"سُجّلت العملية في مصروفاتك");pending.length?openReview():closeSheet();render();if(!p.transfer)await evaluateBudgetAlerts();await syncBankConfig();
+      toast(p.ownTransfer?"سُجّل تحويلًا بين حساباتك، لا مصروفًا ولا دخلًا":p.transfer?"سُجّل السحب النقدي تحويلًا إلى محفظة النقدي":"سُجّلت العملية في مصروفاتك");pending.length?openReview():closeSheet();render();if(!p.transfer)await evaluateBudgetAlerts();await syncBankConfig();
     }
     else if(act==="rejectPending"){const p=pending.find(x=>x.id===id);if(p)seenHashes.push(p.hash);pending=pending.filter(x=>x.id!==id);savePending();pending.length?openReview():closeSheet();render();toast("تم تجاهلها")}
     else if(act==="preset"){const p=presets.find(x=>String(x.id)===id);addState={type:"expense",category:p.category,note:p.label,amount:"",date:today(),bank:""};screen="add";render();setTimeout(()=>$("#amtInput")?.focus(),80)}

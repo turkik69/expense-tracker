@@ -30,8 +30,8 @@ function detectBank(raw){
   if(/العز الإسلامي|alizz|al izz/i.test(t))return "alizz";
   if(/بنك ظفار|bank ?dhofar/i.test(t))return "dhofar";
   if(/البنك الأهلي|ahli ?bank/i.test(t))return "ahli";
-  if(/بنك مسقط|bank\s?muscat|OMBMCT|you have (?:sent|received|withdrawn)|is credited to your a\/c|new available balance|card of a\/c|avl\.?\s*bal|withdrawn from your a\/c/i.test(t))return "bankmuscat";
-  if(/صحار|sohar|MIN BAL CHRG|\bas TRF\/|\bCREDITED\b.*?available balance|debited.*?available balance/i.test(t))return "sohar";
+  if(/صحار|sohar|MIN BAL CHRG|\bas (?:TRF|POS|ECOM)\/|account\s+\S+\s+is credited/i.test(t))return "sohar";
+  if(/بنك مسقط|bank\s?muscat|OMBMCT|you have (?:sent|received|withdrawn)|is (?:credited|debited) (?:to|from) your a\/c|new available balance|card of a\/c|avl\.?\s*bal|withdrawn from your a\/c/i.test(t))return "bankmuscat";
   if(/البنك الوطني|\bNBO\b|تم خصم\s*OMR|تم إيداع\s*OMR|تم ايداع\s*OMR|رصيدك الآن\s*OMR/i.test(t))return "nbo";
   if(/عمان العربي|oman arab|لحسابكم|من حسابكم|بطاقة الخصم المباشر|شراء\s*(?:إلكتروني|الكتروني|إلكترون|الكترون)/i.test(t))return "oab";
   return "";
@@ -136,7 +136,7 @@ function classifyBank(sum,text,cfg){
     if(cat)return{auto:true,category:cat,note:merchant||"رسوم بنكية",reason:"رسوم بنكية"};
     return review("لا تصنيف مناسب للرسوم");
   }
-  if(!merchant)return review("الجهة غير واضحة");
+  if(!merchant){const r=review("الجهة غير واضحة");if(/debited|خصم|sent|transferred/i.test(t))r.note="تحويل صادر";return r}
   const learnedCat=learned[normMerchant(merchant)];
   if(learnedCat&&has(learnedCat))return{auto:true,category:learnedCat,note:merchant,reason:"صنّفتها بنفسك من قبل"};
   const up=merchant.toUpperCase();
@@ -240,20 +240,34 @@ async function sendPush(env,sub,payloadObj){
     "TTL":"86400","Urgency":"high","Authorization":await vapidAuth(env,sub.endpoint)},body});
   return r.status;
 }
-async function notifyAll(env,subKey,payloadObj){
-  const subs=JSON.parse(await env.INBOX.get(subKey)||"[]");
-  let sent=0;const keep=[];
+/* اشتراكات الإشعار تُجمع من المصفوفة القديمة ومفاتيح كل جهاز، وأثناء مهلة
+   تدوير الرابط من الرابط القديم أيضًا: كتابة الترحيل في KV قد تتأخر في الوصول
+   لبعض المواقع، فلا يضيع إشعار عملية وصلت بعد التدوير مباشرة. */
+async function gatherSubs(env,id){
+  const byEp=new Map();
+  const addArr=async(k)=>{try{for(const x of JSON.parse(await env.INBOX.get(k)||"[]"))if(x&&x.endpoint)byEp.set(x.endpoint,x)}catch(e){}};
+  const addItems=async(prefix)=>{try{let cursor;do{const page=await env.INBOX.list({prefix,cursor});cursor=page.list_complete?undefined:page.cursor;
+    for(const k of page.keys){try{const x=JSON.parse(await env.INBOX.get(k.name)||"null");if(x&&x.endpoint)byEp.set(x.endpoint,x)}catch(e){}}}while(cursor)}catch(e){}};
+  await addArr("sub:"+id);await addItems("subitem:"+id+":");
+  try{const g=JSON.parse(await env.INBOX.get("grace:"+id)||"null");
+    if(g&&g.from){await addArr("sub:"+g.from);await addItems("subitem:"+g.from+":")}}catch(e){}
+  return[...byEp.values()].slice(-5);
+}
+async function notifyAll(env,id,payloadObj){
+  const subs=await gatherSubs(env,id);
+  let sent=0;const dead=[];
   for(const sub of subs){
     try{
       const st=await sendPush(env,sub,payloadObj);
-      if(st>=200&&st<300){sent++;keep.push(sub)}
-      else if(st===404||st===410){/* اشتراك منتهٍ: احذفه */}
-      else keep.push(sub);
-    }catch(e){keep.push(sub)}
+      if(st>=200&&st<300)sent++;
+      else if(st===404||st===410)dead.push(sub.endpoint);
+    }catch(e){}
   }
-  if(keep.length!==subs.length){
-    if(keep.length)await env.INBOX.put(subKey,JSON.stringify(keep));
-    else await env.INBOX.delete(subKey);
+  for(const ep of dead){
+    const eh=await sha(ep);
+    await env.INBOX.delete("subitem:"+id+":"+eh).catch(()=>{});
+    try{const arr=JSON.parse(await env.INBOX.get("sub:"+id)||"[]").filter(x=>x.endpoint!==ep);
+      if(arr.length)await env.INBOX.put("sub:"+id,JSON.stringify(arr));else await env.INBOX.delete("sub:"+id)}catch(e){}
   }
   return sent;
 }
@@ -266,27 +280,35 @@ async scheduled(event,env,ctx){
   const prev=new Date(Date.UTC(now.getUTCFullYear(),now.getUTCMonth()-1,1));
   const pk=prev.getUTCFullYear()+"-"+String(prev.getUTCMonth()+1).padStart(2,"0");
   const label=MONTH_NAMES[prev.getUTCMonth()]+" "+prev.getUTCFullYear();
-  let cursor;
+  const ids=new Set();let cursor;
   do{
     const page=await env.INBOX.list({prefix:"sub:",cursor});
     cursor=page.list_complete?undefined:page.cursor;
-    for(const k of page.keys){
-      const id=k.name.slice(4);
+    for(const k of page.keys)ids.add(k.name.slice(4));
+  }while(cursor);
+  cursor=undefined;
+  do{
+    const page=await env.INBOX.list({prefix:"subitem:",cursor});
+    cursor=page.list_complete?undefined:page.cursor;
+    for(const k of page.keys)ids.add(k.name.split(":")[1]);
+  }while(cursor);
+  {
+    for(const id of ids){
       const cfg=JSON.parse(await env.INBOX.get("cfg:"+id)||"null");
       if(cfg&&cfg.summaryPush===false)continue;
       const sentKey="summarySent:"+id+":"+pk;
       if(await env.INBOX.get(sentKey))continue;
       await env.INBOX.put(sentKey,"1",{expirationTtl:60*60*24*70});
-      await notifyAll(env,k.name,{title:"مصروفي: ملخص شهرك جاهز",
+      await notifyAll(env,id,{title:"مصروفي: ملخص شهرك جاهز",
         body:"ملخص "+label+" بانتظارك: دخلك ومصروفك وأعلى تصنيفاتك مقارنة بما قبله.",
         url:"./?summary=1",tag:"masroufi-summary-"+pk});
     }
-  }while(cursor);
+  }
 },
 async fetch(req,env,ctx){
   const url=new URL(req.url);
   if(req.method==="OPTIONS")return new Response(null,{headers:corsHeaders(req)});
-  if(url.pathname==="/health")return json(req,{ok:true,service:"masroufi-bank",push:true,autoClassify:true,noiseFilter:true,budgetAlerts:true,monthlySummary:true,connectionStatus:true,bankLogos:true,allOmanBanks:true,commercialBanksOnly:true,favoriteBanks:true,atmWithdrawal:true,cardPurchase:true,linkRotation:true});
+  if(url.pathname==="/health")return json(req,{ok:true,service:"masroufi-bank",push:true,autoClassify:true,noiseFilter:true,budgetAlerts:true,monthlySummary:true,connectionStatus:true,bankLogos:true,allOmanBanks:true,commercialBanksOnly:true,favoriteBanks:true,atmWithdrawal:true,cardPurchase:true,linkRotation:true,debitedTransfer:true,inboxV2:true});
   const key=url.searchParams.get("key")||"";
   if(key.length<32)return json(req,{error:"unauthorized"},401);
   const rawId=await sha(key);
@@ -329,6 +351,21 @@ async fetch(req,env,ctx){
     await mergeArr("box:",i=>i.hash||i.id,50,60*60*24*30);
     await mergeArr("seen:",h=>h,200,60*60*24*90);
     await mergeArr("sub:",x=>x.endpoint,5,0);
+    // مفاتيح لكل رسالة/بصمة/جهاز: مصفوفة KV واحدة تُقرأ وتُكتب قد تفقد رسالة
+    // وصلت بعد التدوير مباشرة بسبب اتساق KV التدريجي بين المواقع.
+    const copyItems=async(prefix,ttl)=>{let cursor;do{const page=await env.INBOX.list({prefix:prefix+rawId+":",cursor});
+      cursor=page.list_complete?undefined:page.cursor;
+      for(const k of page.keys){const v=await env.INBOX.get(k.name);if(v!=null)
+        await env.INBOX.put(prefix+newId+":"+k.name.slice(prefix.length+rawId.length+1),v,ttl?{expirationTtl:ttl}:undefined)}}while(cursor)};
+    await copyItems("boxitem:",60*60*24*30);
+    await copyItems("seenitem:",60*60*24*90);
+    await copyItems("subitem:",0);
+    for(const it of JSON.parse(await env.INBOX.get("box:"+newId)||"[]"))
+      if(it&&it.hash)await env.INBOX.put("boxitem:"+newId+":"+it.hash,JSON.stringify(it),{expirationTtl:60*60*24*30});
+    for(const h of JSON.parse(await env.INBOX.get("seen:"+newId)||"[]"))
+      await env.INBOX.put("seenitem:"+newId+":"+h,"1",{expirationTtl:60*60*24*90});
+    for(const x of JSON.parse(await env.INBOX.get("sub:"+newId)||"[]"))
+      if(x&&x.endpoint)await env.INBOX.put("subitem:"+newId+":"+await sha(x.endpoint),JSON.stringify(x));
     const oldCfg=await env.INBOX.get("cfg:"+rawId);
     if(oldCfg&&!(await env.INBOX.get("cfg:"+newId)))await env.INBOX.put("cfg:"+newId,oldCfg);
     const ign=(parseInt(await env.INBOX.get("ignored:"+rawId)||"0",10)||0)+(parseInt(await env.INBOX.get("ignored:"+newId)||"0",10)||0);
@@ -346,7 +383,26 @@ async fetch(req,env,ctx){
   const id=isOldLink?await resolveAlias(rawId):rawId;
   if(!id)return json(req,{error:"link ended"},410);
   const box="box:"+id, subKey="sub:"+id, seenKey="seen:"+id, cfgKey="cfg:"+id, ignKey="ignored:"+id, metaKey="meta:"+id;
-  const touchMeta=async(patch)=>{try{const old=JSON.parse(await env.INBOX.get(metaKey)||"{}");await env.INBOX.put(metaKey,JSON.stringify({...old,...patch}),{expirationTtl:60*60*24*180})}catch(e){}};
+  const touchMeta=async(patch)=>{try{
+    // كل حقل بمفتاحه حتى لا يمحو تحديثان متزامنان (وصول + إشعار) بعضهما في KV
+    for(const[k,v]of Object.entries(patch))
+      await env.INBOX.put("metafield:"+id+":"+k,JSON.stringify(v),{expirationTtl:60*60*24*180});
+    const old=JSON.parse(await env.INBOX.get(metaKey)||"{}");
+    await env.INBOX.put(metaKey,JSON.stringify({...old,...patch}),{expirationTtl:60*60*24*180})}catch(e){}};
+  const readMeta=async()=>{const meta=JSON.parse(await env.INBOX.get(metaKey)||"{}");
+    let cursor;do{const page=await env.INBOX.list({prefix:"metafield:"+id+":",cursor});
+      cursor=page.list_complete?undefined:page.cursor;
+      for(const k of page.keys){try{meta[k.name.slice(("metafield:"+id+":").length)]=
+        JSON.parse(await env.INBOX.get(k.name)||"null")}catch(e){}}}while(cursor);
+    return meta};
+  const viaPatch=(at)=>isOldLink?{lastReceivedViaOldAt:at}:{lastReceivedViaNewAt:at};
+  const readItems=async()=>{const byHash=new Map();
+    for(const it of JSON.parse(await env.INBOX.get(box)||"[]"))if(it&&it.hash)byHash.set(it.hash,it);
+    let cursor;do{const page=await env.INBOX.list({prefix:"boxitem:"+id+":",cursor});
+      cursor=page.list_complete?undefined:page.cursor;
+      for(const k of page.keys){try{const it=JSON.parse(await env.INBOX.get(k.name)||"null");
+        if(it&&it.hash)byHash.set(it.hash,it)}catch(e){}}}while(cursor);
+    return[...byHash.values()].sort((a,b)=>String(a.at)<String(b.at)?-1:1)};
   if(url.pathname==="/end-grace"&&req.method==="POST"){
     const g=JSON.parse(await env.INBOX.get("grace:"+id)||"null");
     if(g&&g.from)await env.INBOX.put("alias:"+g.from,JSON.stringify({to:id,ended:true,until:new Date(Date.now()+365*24*3600*1000).toISOString()}),{expirationTtl:60*60*24*366});
@@ -361,6 +417,7 @@ async fetch(req,env,ctx){
     const subs=JSON.parse(await env.INBOX.get(subKey)||"[]").filter(s=>s.endpoint!==sub.endpoint);
     subs.push({endpoint:sub.endpoint,keys:{p256dh:sub.keys.p256dh,auth:sub.keys.auth},at:new Date().toISOString()});
     await env.INBOX.put(subKey,JSON.stringify(subs.slice(-5)));
+    await env.INBOX.put("subitem:"+id+":"+await sha(sub.endpoint),JSON.stringify(subs[subs.length-1]));
     await touchMeta({lastSubscribeAt:new Date().toISOString(),pushSubscriptions:Math.min(subs.length,5)});
     return json(req,{ok:true,subs:Math.min(subs.length,5)});
   }
@@ -368,10 +425,11 @@ async fetch(req,env,ctx){
     let body={};try{body=await req.json()}catch(e){}
     const subs=JSON.parse(await env.INBOX.get(subKey)||"[]").filter(s=>s.endpoint!==body.endpoint);
     if(subs.length)await env.INBOX.put(subKey,JSON.stringify(subs));else await env.INBOX.delete(subKey);
+    if(body.endpoint)await env.INBOX.delete("subitem:"+id+":"+await sha(body.endpoint)).catch(()=>{});
     return json(req,{ok:true,subs:subs.length});
   }
   if(url.pathname==="/test-push"&&req.method==="POST"){
-    const sent=await notifyAll(env,subKey,{title:"مصروفي: إشعار تجريبي",body:"الإشعارات تعمل ✅ سيصلك تنبيه عند كل خصم أو إيداع جديد.",url:"./?review=1",tag:"masroufi-test"});
+    const sent=await notifyAll(env,id,{title:"مصروفي: إشعار تجريبي",body:"الإشعارات تعمل ✅ سيصلك تنبيه عند كل خصم أو إيداع جديد.",url:"./?review=1",tag:"masroufi-test"});
     await touchMeta({lastTestPushAt:new Date().toISOString(),lastTestPushSent:sent});
     return json(req,{ok:true,sent});
   }
@@ -406,15 +464,15 @@ async fetch(req,env,ctx){
     }
     if(fresh.length){
       await env.INBOX.put(cfgKey,JSON.stringify(cfg));
-      for(const a of fresh)sent+=await notifyAll(env,subKey,{title:String(a.title||"مصروفي: تنبيه ميزانية").slice(0,120),
+      for(const a of fresh)sent+=await notifyAll(env,id,{title:String(a.title||"مصروفي: تنبيه ميزانية").slice(0,120),
         body:String(a.body||"").slice(0,240),url:"./",tag:"masroufi-budget-"+a.key});
     }
     return json(req,{ok:true,alerts:fresh.length,sent});
   }
   if(url.pathname==="/status"&&req.method==="GET"){
-    const meta=JSON.parse(await env.INBOX.get(metaKey)||"{}");
-    const items=JSON.parse(await env.INBOX.get(box)||"[]");
-    const subs=JSON.parse(await env.INBOX.get(subKey)||"[]");
+    const meta=await readMeta();
+    const items=await readItems();
+    const subs=await gatherSubs(env,id);
     const grace=JSON.parse(await env.INBOX.get("grace:"+id)||"null");
     return json(req,{ok:true,...meta,graceUntil:grace?grace.until:null,queued:items.length,pushSubscriptions:subs.length,
       lastQueuedAt:items.length?items[items.length-1].at:null,
@@ -429,14 +487,13 @@ async fetch(req,env,ctx){
       // إعلان/صيانة/اكتتاب/رمز دخول: تجاهل كلي بلا تخزين محتوى ولا إشعار (عدّاد إجمالي فقط)
       const n=parseInt(await env.INBOX.get(ignKey)||"0",10)+1;
       await env.INBOX.put(ignKey,String(n));
-      await touchMeta({lastReceivedAt:receivedAt,lastIgnoredAt:receivedAt,lastOutcome:"ignored",...(isOldLink?{lastReceivedViaOldAt:receivedAt}:{})});
+      await touchMeta({lastReceivedAt:receivedAt,lastIgnoredAt:receivedAt,lastOutcome:"ignored",...viaPatch(receivedAt)});
       return json(req,{ok:true,ignored:true});
     }
-    const items=JSON.parse(await env.INBOX.get(box)||"[]");
     const h=await sha(text.toLowerCase());
-    const seen=JSON.parse(await env.INBOX.get(seenKey)||"[]");
-    if(items.some(i=>i.hash===h)||seen.includes(h)){
-      await touchMeta({lastReceivedAt:receivedAt,lastDuplicateAt:receivedAt,lastOutcome:"duplicate",...(isOldLink?{lastReceivedViaOldAt:receivedAt}:{})});
+    const seenLegacy=JSON.parse(await env.INBOX.get(seenKey)||"[]");
+    if(seenLegacy.includes(h)||await env.INBOX.get("seenitem:"+id+":"+h)||await env.INBOX.get("boxitem:"+id+":"+h)){
+      await touchMeta({lastReceivedAt:receivedAt,lastDuplicateAt:receivedAt,lastOutcome:"duplicate",...viaPatch(receivedAt)});
       return json(req,{ok:true,duplicate:true});
     }
     const cfg=JSON.parse(await env.INBOX.get(cfgKey)||"null");
@@ -445,27 +502,30 @@ async fetch(req,env,ctx){
     if(cfg&&cfg.auto===false)decision.auto=false;
     const budgetAlerts=applyBudgetArrival(cfg,sum,decision);
     if(budgetAlerts.length)await env.INBOX.put(cfgKey,JSON.stringify(cfg));
-    items.push({id:Date.now()+"-"+h.slice(0,8),hash:h,text,at:receivedAt,decision,...(isOldLink?{viaOldLink:true}:{})});
-    await env.INBOX.put(box,JSON.stringify(items.slice(-50)),{expirationTtl:60*60*24*30});
-    seen.push(h);
-    await env.INBOX.put(seenKey,JSON.stringify(seen.slice(-200)),{expirationTtl:60*60*24*90});
-    // إشعار فوري للعملية الجديدة فقط (المكرر لا يُشعِر)
-    await touchMeta({lastReceivedAt:receivedAt,lastAcceptedAt:receivedAt,lastOutcome:decision.auto?"filed":"review",...(isOldLink?{lastReceivedViaOldAt:receivedAt}:{})});
-    ctx.waitUntil((async()=>{await notifyAll(env,subKey,pushPayload(text,decision));
-      for(const a of budgetAlerts)await notifyAll(env,subKey,budgetAlertPayload(a))})().catch(()=>{}));
-    return json(req,{ok:true,queued:items.length,budgetAlerts:budgetAlerts.length});
+    const item={id:Date.now()+"-"+h.slice(0,8),hash:h,text,at:receivedAt,decision,...(isOldLink?{viaOldLink:true}:{})};
+    await env.INBOX.put("boxitem:"+id+":"+h,JSON.stringify(item),{expirationTtl:60*60*24*30});
+    await env.INBOX.put("seenitem:"+id+":"+h,"1",{expirationTtl:60*60*24*90});
+    // إشعار فوري للعملية الجديدة فقط (المكرر لا يُشعِر)، ونتيجته تُسجَّل في فحص
+    // الاتصال حتى يفرّق المستخدم بين «لم تصل» و«وصلت ولم يُرسل إشعارها».
+    await touchMeta({lastReceivedAt:receivedAt,lastAcceptedAt:receivedAt,lastOutcome:decision.auto?"filed":"review",...viaPatch(receivedAt)});
+    ctx.waitUntil((async()=>{const subsFound=(await gatherSubs(env,id)).length;
+      const sent=await notifyAll(env,id,pushPayload(text,decision));
+      await touchMeta({lastPushAt:new Date().toISOString(),lastPushSent:sent,lastPushSubs:subsFound});
+      for(const a of budgetAlerts)await notifyAll(env,id,budgetAlertPayload(a))})().catch(()=>{}));
+    return json(req,{ok:true,queued:(await readItems()).length,budgetAlerts:budgetAlerts.length});
   }
   if(url.pathname==="/inbox"&&req.method==="GET"){
-    const items=JSON.parse(await env.INBOX.get(box)||"[]");
-    return json(req,{items});
+    return json(req,{items:await readItems()});
   }
   if(url.pathname==="/ack"&&req.method==="POST"){
     let body={};try{body=await req.json()}catch(e){}
     const ids=new Set(body.ids||[]);
+    const all=await readItems();
+    for(const it of all)if(ids.has(it.id))await env.INBOX.delete("boxitem:"+id+":"+it.hash).catch(()=>{});
     const items=JSON.parse(await env.INBOX.get(box)||"[]").filter(i=>!ids.has(i.id));
     if(items.length)await env.INBOX.put(box,JSON.stringify(items),{expirationTtl:60*60*24*30});
     else await env.INBOX.delete(box);
-    return json(req,{ok:true,left:items.length});
+    return json(req,{ok:true,left:all.filter(i=>!ids.has(i.id)).length});
   }
   return json(req,{error:"not found"},404);
 }};
