@@ -2,7 +2,7 @@
 const SB_URL="https://vpsoxbvafsmbphuszxnt.supabase.co";
 const SB_KEY="sb_publishable_MPCLUT72GUEjpXeV91x0Ow_rPvBAIwT";
 const WORKER="https://masroufi-bank.turki-k69.workers.dev";
-const VERSION="20261227-1";
+const VERSION="20261227-2";
 const VAPID_PUBLIC="BGsPMFMtajwctzBI3wVw8QYs5CYjWfRlSvvNnhDvV9P9KYs0alsWf_HE1CiSIBCIk3OWd07jQOf73M1S0yVz8YA";
 const $=s=>document.querySelector(s);
 const esc=s=>String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
@@ -353,7 +353,7 @@ async function enterRecovery(){
 function renderRecovery(){
   $("#bottomNav").hidden=true;
   const name=session?.user?.user_metadata?.username||"";
-  $("#app").innerHTML=`<div class="auth"><div class="auth-hero"><img class="brand-mark" src="icon-symbol-512.png?v=20261227-1" alt="مصروفي"><h1>مصروفي</h1><p>استعادة كلمة المرور</p></div>
+  $("#app").innerHTML=`<div class="auth"><div class="auth-hero"><img class="brand-mark" src="icon-symbol-512.png?v=20261227-2" alt="مصروفي"><h1>مصروفي</h1><p>استعادة كلمة المرور</p></div>
   <div class="card">
   <p style="line-height:1.9;font-weight:600;color:var(--muted)">${name?`أهلًا <b>${esc(name)}</b>، `:""}ضع كلمة مرور جديدة من اختيارك، وبعد حفظها تدخل حسابك مباشرة وبياناتك كما هي.</p>
   <label>كلمة المرور الجديدة</label><input id="recPass" type="password" autocomplete="new-password" placeholder="٦ أحرف على الأقل">
@@ -648,7 +648,7 @@ async function addPendingFromText(text,source,decision){
 
 /* ---------- العرض ---------- */
 function topBar(title,sub){
-  return `<div class="topbar"><div class="brand"><img class="brand-mark" src="icon-symbol-512.png?v=20261227-1" alt="مصروفي"><div><h1>${esc(title)}</h1><small>${esc(sub||"")}</small></div></div>
+  return `<div class="topbar"><div class="brand"><img class="brand-mark" src="icon-symbol-512.png?v=20261227-2" alt="مصروفي"><div><h1>${esc(title)}</h1><small>${esc(sub||"")}</small></div></div>
   <button class="icon-btn" data-act="review" aria-label="بانتظار المراجعة" style="color:var(--deep)">${icon("bell")}${pending.length?`<span class="badge">${pending.length}</span>`:""}</button></div>`;
 }
 function txRow(t){
@@ -882,6 +882,12 @@ async function updateConnectionStatus(){
     const d=await r.json();
     const outcome={filed:"سُجّلت تلقائيًا",review:"بانتظار المراجعة",duplicate:"مكررة (لم تُشعِر)",ignored:"متجاهلة (إعلان/تنبيه)"}[d.lastOutcome]||"—";
     el.innerHTML="آخر رسالة وصلت من أتمتاتك: <b>"+esc(fmtConnTime(d.lastReceivedAt))+"</b><br>آخر عملية مقبولة: <b>"+esc(fmtConnTime(d.lastAcceptedAt))+"</b> · نتيجتها: <b>"+esc(outcome)+"</b><br>رسائل منتظرة في الصندوق: <b>"+esc(d.queued??0)+"</b> · اشتراكات إشعارات مسجلة: <b>"+esc(d.pushSubscriptions??0)+"</b><br>آخر إشعار تجريبي: <b>"+esc(fmtConnTime(d.lastTestPushAt))+"</b>"+(d.lastTestPushAt?" · أُرسل إلى <b>"+esc(d.lastTestPushSent??0)+"</b> جهاز":"")+"<br><small>إن وصلتك رسالة بنك ولم يتغير «آخر رسالة وصلت»، فالأتمتة لم تنطلق أو رابطها مختلف.</small>";
+    const gb=$("#graceBox"),eb=$("#endGraceBtn");
+    if(gb&&eb){
+      if(d.graceUntil){gb.hidden=false;eb.hidden=false;
+        gb.innerHTML="⚠️ الرابط القديم ما زال يستقبل مؤقتًا (إرسال فقط) حتى <b>"+esc(fmtConnTime(d.graceUntil))+"</b> أو حتى تنهيه بنفسك. حدّث كل أتمتاتك بالرابط الجديد أعلاه، ثم اضغط «إنهاء الرابط القديم نهائيًا»."+(d.lastReceivedViaOldAt?"<br>آخر رسالة وصلت عبر الرابط القديم: <b>"+esc(fmtConnTime(d.lastReceivedViaOldAt))+"</b> — إن كانت بعد تحديثك، فأتمتة ما زالت على القديم.":"");
+      }else{gb.hidden=true;eb.hidden=true}
+    }
   }catch(e){el.textContent="تعذر فحص الاتصال الآن، جرّب لاحقًا."}
 }
 function bankSecret(){let s=localStorage.getItem("masroufi_bank_secret");if(!s){const a=new Uint8Array(24);crypto.getRandomValues(a);s=[...a].map(x=>x.toString(16).padStart(2,"0")).join("");localStorage.setItem("masroufi_bank_secret",s)}return s}
@@ -898,6 +904,13 @@ async function persistBankSecret(s){
 }
 async function syncBankSecretWithAccount(){
   const meta=session?.user?.user_metadata?.masroufi_bank_secret;
+  const local=localStorage.getItem("masroufi_bank_secret");
+  // بعد تدوير الرابط: إن لم يثبت حفظ الجديد في الحساب بعد، لا نرجع للقديم من بيانات الحساب
+  if(localStorage.getItem("masroufi_bank_secret_pending")&&validBankSecret(local)){
+    if(validBankSecret(meta)&&String(meta).toLowerCase()===local.toLowerCase()){localStorage.removeItem("masroufi_bank_secret_pending");return}
+    if(await persistBankSecret(local))localStorage.removeItem("masroufi_bank_secret_pending");
+    return;
+  }
   if(validBankSecret(meta)){const key=String(meta).toLowerCase();if(localStorage.getItem("masroufi_bank_secret")!==key)localStorage.setItem("masroufi_bank_secret",key);return}
   await persistBankSecret(bankSecret());
 }
@@ -925,6 +938,36 @@ async function restoreBankLink(raw){
   await checkInbox(true);
   return true;
 }
+function newBankSecret(){const a=new Uint8Array(24);crypto.getRandomValues(a);return[...a].map(x=>x.toString(16).padStart(2,"0")).join("")}
+/* تدوير الرابط السري: الجديد يصير مرجع الحساب والصندوق والإشعارات، والقديم يبقى
+   يستقبل من الأتمتات مؤقتًا (إرسال فقط) حتى يحدّثها كلها ثم ينهيه بنفسه. */
+async function rotateBankLink(){
+  if(!confirm("إنشاء رابط سري جديد؟\n\n• انسخ الرابط الجديد من هنا والصقه في كل أتمتاتك في «الاختصارات» بدل القديم، دون تغيير أي شيء آخر فيها.\n• الرابط القديم يبقى يستقبل رسائل الأتمتات مؤقتًا حتى تحدّثها كلها، ثم اضغط «إنهاء الرابط القديم» فيوقف نهائيًا.\n• لا تصوّر الرابط الجديد ولا ترسله لأحد."))return;
+  const prev=bankSecret();const next=newBankSecret();
+  try{
+    const r=await fetch(WORKER+"/rotate?key="+encodeURIComponent(prev),{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({newKey:next})});
+    const d=await r.json().catch(()=>({}));
+    if(!r.ok||!d.ok)throw new Error("rotate");
+  }catch(e){toast("تعذر إنشاء الرابط الجديد، لم يتغير رابطك الحالي. جرّب مرة أخرى");return}
+  localStorage.setItem("masroufi_bank_secret",next);
+  localStorage.setItem("masroufi_bank_secret_pending","1");
+  if(await persistBankSecret(next))localStorage.removeItem("masroufi_bank_secret_pending");
+  await ensurePushRegistered();
+  await syncBankConfig();
+  render();
+  try{await navigator.clipboard.writeText(WORKER+"/inbox?key="+next);toast("أُنشئ رابطك السري الجديد ونُسخ ✅ الصقه في كل أتمتاتك")}catch(e){toast("أُنشئ رابطك السري الجديد ✅ اضغط «نسخ» والصقه في كل أتمتاتك")}
+  await checkInbox(false);
+}
+async function endOldBankLink(){
+  if(!confirm("هل حدّثت كل أتمتاتك بالرابط الجديد؟\nإنهاء الرابط القديم يوقفه نهائيًا، وأي أتمتة ما زالت عليه لن تصل رسائلها."))return;
+  try{
+    const r=await fetch(WORKER+"/end-grace?key="+encodeURIComponent(bankSecret()),{method:"POST",headers:{"Content-Type":"application/json"},body:"{}"});
+    const d=await r.json().catch(()=>({}));
+    if(!r.ok||!d.ok)throw new Error("end");
+  }catch(e){toast("تعذر إنهاء الرابط القديم الآن، جرّب مرة أخرى");return}
+  toast("أُنهي الرابط القديم نهائيًا ✅ رابطك الجديد وحده يعمل الآن");
+  render();
+}
 function renderSettings(){
   const url=WORKER+"/inbox?key="+bankSecret();
   $("#app").innerHTML=`<div class="screen">${topBar("الإعدادات",username)}
@@ -942,6 +985,9 @@ function renderSettings(){
   <li>احفظ. العملية الواضحة تُسجَّل تلقائيًا في تصنيفها، والمبهمة تصلك هنا في «بانتظار المراجعة».</li></ol>
   <label>رابطك السري الخاص (لا تشاركه)</label>
   <div class="copy-row"><input id="bankUrl" readonly value="${esc(url)}"><button data-act="copyBank">نسخ</button></div>
+  <button class="ghost" data-act="rotateBank">إنشاء رابط سري جديد</button>
+  <div id="graceBox" class="info" hidden></div>
+  <button class="ghost" id="endGraceBtn" data-act="endOldBank" hidden>حدّثت كل أتمتاتي — إنهاء الرابط القديم نهائيًا</button>
   <label>عندك أتمتات مبنية برابط سابق؟ الصق رابطها هنا مرة واحدة ليعود التطبيق والأتمتات على نفس الرابط (انسخه من إجراء «إحضار محتويات الرابط» في إحدى أتمتاتك، ولا ترسله لأحد)</label>
   <div class="copy-row"><input id="restoreBankUrl" dir="ltr" placeholder="https://…/inbox?key=…"><button data-act="restoreBank">استعادة</button></div>
   <button class="ghost" data-act="checkInbox">فحص الرسائل الواصلة الآن</button>
@@ -975,7 +1021,7 @@ function renderSettings(){
 }
 function renderConfirmEmail(email){
   $("#bottomNav").hidden=true;
-  $("#app").innerHTML=`<div class="auth"><div class="auth-hero"><img class="brand-mark" src="icon-symbol-512.png?v=20261227-1" alt="مصروفي"><h1>مصروفي</h1><p>تأكيد البريد الإلكتروني</p></div>
+  $("#app").innerHTML=`<div class="auth"><div class="auth-hero"><img class="brand-mark" src="icon-symbol-512.png?v=20261227-2" alt="مصروفي"><h1>مصروفي</h1><p>تأكيد البريد الإلكتروني</p></div>
   <div class="card">
   <div class="info" style="line-height:1.9;text-align:start">أرسلنا رابط التأكيد إلى بريدك <b dir="ltr">${esc(email)}</b>، افتحه ثم سجّل دخولك. إن لم تجد الرسالة ابحث في «البريد غير المرغوب».</div>
   <div id="confirmMsg"></div>
@@ -996,7 +1042,7 @@ function renderConfirmEmail(email){
   };
 }
 function renderAuth(){
-  $("#app").innerHTML=`<div class="auth"><div class="auth-hero"><img class="brand-mark" src="icon-symbol-512.png?v=20261227-1" alt="مصروفي"><h1>مصروفي</h1><p>مصروفاتك مرتبة، ورسائل بنكك تُسجَّل عنك</p></div>
+  $("#app").innerHTML=`<div class="auth"><div class="auth-hero"><img class="brand-mark" src="icon-symbol-512.png?v=20261227-2" alt="مصروفي"><h1>مصروفي</h1><p>مصروفاتك مرتبة، ورسائل بنكك تُسجَّل عنك</p></div>
   <div class="card"><div class="seg"><button id="tabLogin" class="on-inc">تسجيل الدخول</button><button id="tabSignup">حساب جديد</button></div>
   <label id="authUserLabel">اسم المستخدم أو البريد الإلكتروني</label><input id="authUser" autocomplete="username" placeholder="اسمك أو بريدك">
   <div id="emailRow" hidden><label>البريد الإلكتروني</label><input id="authEmail" type="email" autocomplete="email" inputmode="email" dir="ltr" style="text-align:left" placeholder="name@example.com">
@@ -1248,6 +1294,8 @@ document.addEventListener("click",async e=>{
     else if(act==="checkInbox")checkInbox(true);
     else if(act==="connStatus")updateConnectionStatus();
     else if(act==="restoreBank")await restoreBankLink($("#restoreBankUrl").value);
+    else if(act==="rotateBank")await rotateBankLink();
+    else if(act==="endOldBank")await endOldBankLink();
     else if(act==="enablePush")await enablePush();
     else if(act==="disablePush")await disablePush();
     else if(act==="testPush")await testPush();

@@ -286,12 +286,74 @@ async scheduled(event,env,ctx){
 async fetch(req,env,ctx){
   const url=new URL(req.url);
   if(req.method==="OPTIONS")return new Response(null,{headers:corsHeaders(req)});
-  if(url.pathname==="/health")return json(req,{ok:true,service:"masroufi-bank",push:true,autoClassify:true,noiseFilter:true,budgetAlerts:true,monthlySummary:true,connectionStatus:true,bankLogos:true,allOmanBanks:true,commercialBanksOnly:true,favoriteBanks:true,atmWithdrawal:true,cardPurchase:true});
+  if(url.pathname==="/health")return json(req,{ok:true,service:"masroufi-bank",push:true,autoClassify:true,noiseFilter:true,budgetAlerts:true,monthlySummary:true,connectionStatus:true,bankLogos:true,allOmanBanks:true,commercialBanksOnly:true,favoriteBanks:true,atmWithdrawal:true,cardPurchase:true,linkRotation:true});
   const key=url.searchParams.get("key")||"";
   if(key.length<32)return json(req,{error:"unauthorized"},401);
-  const id=await sha(key);
+  const rawId=await sha(key);
+  /* تدوير الرابط السري: الجديد هو المرجع (صندوق/إشعارات/إعدادات تُرحَّل إليه)،
+     والقديم يبقى للإرسال فقط مؤقتًا حتى يحدّث المستخدم كل أتمتاته ثم ينهيه،
+     فلا تضيع عملية بصمت أثناء التحديث. القديم لا يقرأ ولا يشترك ولا يدوّر. */
+  const readAlias=async(aid)=>{
+    try{let r=JSON.parse(await env.INBOX.get("alias:"+aid)||"null");
+      if(!r||!r.to)return null;
+      if(r.until&&Date.now()>Date.parse(r.until)){
+        if(r.ended){await env.INBOX.delete("alias:"+aid);return null}
+        // انتهت مهلة القديم: يصير مرفوضًا نهائيًا بدل أن يفتح صندوقًا يتيمًا بصمت
+        r={...r,ended:true,until:new Date(Date.now()+365*24*3600*1000).toISOString()};
+        await env.INBOX.put("alias:"+aid,JSON.stringify(r),{expirationTtl:60*60*24*366});
+      }
+      return r}catch(e){return null}};
+  const resolveAlias=async(aid)=>{let cur=aid;for(let i=0;i<5;i++){const r=await readAlias(cur);if(!r)return cur;if(r.ended)return null;cur=r.to}return cur};
+  const aliasRec=await readAlias(rawId);
+  const isOldLink=!!aliasRec;
+  if(url.pathname==="/rotate"&&req.method==="POST"){
+    let body={};try{body=await req.json()}catch(e){}
+    const newKey=String(body.newKey||"").toLowerCase();
+    if(!/^[a-f0-9]{32,128}$/.test(newKey))return json(req,{error:"bad new key"},400);
+    const newId=await sha(newKey);
+    if(newId===rawId)return json(req,{error:"same key"},400);
+    if(isOldLink){
+      if(!aliasRec.ended&&aliasRec.to===newId)return json(req,{ok:true,already:true,graceUntil:aliasRec.until});
+      return json(req,{error:"rotated"},410);
+    }
+    if(await readAlias(newId))return json(req,{error:"new key already rotated"},409);
+    const until=new Date(Date.now()+30*24*3600*1000).toISOString();
+    const mergeArr=async(prefix,keyFn,cap,ttl)=>{
+      const old=JSON.parse(await env.INBOX.get(prefix+rawId)||"[]");
+      const cur=JSON.parse(await env.INBOX.get(prefix+newId)||"[]");
+      const seenSet=new Set(cur.map(keyFn));const merged=[...cur];
+      for(const x of old){const k=keyFn(x);if(!seenSet.has(k)){seenSet.add(k);merged.push(x)}}
+      const out=merged.slice(-cap);
+      if(out.length)await env.INBOX.put(prefix+newId,JSON.stringify(out),ttl?{expirationTtl:ttl}:undefined);
+      return out.length};
+    await mergeArr("box:",i=>i.hash||i.id,50,60*60*24*30);
+    await mergeArr("seen:",h=>h,200,60*60*24*90);
+    await mergeArr("sub:",x=>x.endpoint,5,0);
+    const oldCfg=await env.INBOX.get("cfg:"+rawId);
+    if(oldCfg&&!(await env.INBOX.get("cfg:"+newId)))await env.INBOX.put("cfg:"+newId,oldCfg);
+    const ign=(parseInt(await env.INBOX.get("ignored:"+rawId)||"0",10)||0)+(parseInt(await env.INBOX.get("ignored:"+newId)||"0",10)||0);
+    if(ign)await env.INBOX.put("ignored:"+newId,String(ign));
+    const oldMeta=JSON.parse(await env.INBOX.get("meta:"+rawId)||"{}");
+    const newMeta=JSON.parse(await env.INBOX.get("meta:"+newId)||"{}");
+    await env.INBOX.put("meta:"+newId,JSON.stringify({...oldMeta,...newMeta,rotatedAt:new Date().toISOString(),graceUntil:until}),{expirationTtl:60*60*24*180});
+    await env.INBOX.delete("grace:"+rawId);
+    await env.INBOX.put("alias:"+rawId,JSON.stringify({to:newId,until}),{expirationTtl:60*60*24*31});
+    await env.INBOX.put("grace:"+newId,JSON.stringify({from:rawId,until}),{expirationTtl:60*60*24*31});
+    return json(req,{ok:true,graceUntil:until});
+  }
+  if(isOldLink&&aliasRec.ended)return json(req,{error:"link ended"},410);
+  if(isOldLink&&!(url.pathname==="/inbox"&&req.method==="POST"))return json(req,{error:"rotated"},410);
+  const id=isOldLink?await resolveAlias(rawId):rawId;
+  if(!id)return json(req,{error:"link ended"},410);
   const box="box:"+id, subKey="sub:"+id, seenKey="seen:"+id, cfgKey="cfg:"+id, ignKey="ignored:"+id, metaKey="meta:"+id;
   const touchMeta=async(patch)=>{try{const old=JSON.parse(await env.INBOX.get(metaKey)||"{}");await env.INBOX.put(metaKey,JSON.stringify({...old,...patch}),{expirationTtl:60*60*24*180})}catch(e){}};
+  if(url.pathname==="/end-grace"&&req.method==="POST"){
+    const g=JSON.parse(await env.INBOX.get("grace:"+id)||"null");
+    if(g&&g.from)await env.INBOX.put("alias:"+g.from,JSON.stringify({to:id,ended:true,until:new Date(Date.now()+365*24*3600*1000).toISOString()}),{expirationTtl:60*60*24*366});
+    await env.INBOX.delete("grace:"+id);
+    await touchMeta({graceUntil:null,graceEndedAt:new Date().toISOString()});
+    return json(req,{ok:true,ended:!!g});
+  }
   if(url.pathname==="/subscribe"&&req.method==="POST"){
     let body={};try{body=await req.json()}catch(e){}
     const sub=body.subscription;
@@ -353,7 +415,8 @@ async fetch(req,env,ctx){
     const meta=JSON.parse(await env.INBOX.get(metaKey)||"{}");
     const items=JSON.parse(await env.INBOX.get(box)||"[]");
     const subs=JSON.parse(await env.INBOX.get(subKey)||"[]");
-    return json(req,{ok:true,...meta,queued:items.length,pushSubscriptions:subs.length,
+    const grace=JSON.parse(await env.INBOX.get("grace:"+id)||"null");
+    return json(req,{ok:true,...meta,graceUntil:grace?grace.until:null,queued:items.length,pushSubscriptions:subs.length,
       lastQueuedAt:items.length?items[items.length-1].at:null,
       ignoredTotal:parseInt(await env.INBOX.get(ignKey)||"0",10)});
   }
@@ -366,14 +429,14 @@ async fetch(req,env,ctx){
       // إعلان/صيانة/اكتتاب/رمز دخول: تجاهل كلي بلا تخزين محتوى ولا إشعار (عدّاد إجمالي فقط)
       const n=parseInt(await env.INBOX.get(ignKey)||"0",10)+1;
       await env.INBOX.put(ignKey,String(n));
-      await touchMeta({lastReceivedAt:receivedAt,lastIgnoredAt:receivedAt,lastOutcome:"ignored"});
+      await touchMeta({lastReceivedAt:receivedAt,lastIgnoredAt:receivedAt,lastOutcome:"ignored",...(isOldLink?{lastReceivedViaOldAt:receivedAt}:{})});
       return json(req,{ok:true,ignored:true});
     }
     const items=JSON.parse(await env.INBOX.get(box)||"[]");
     const h=await sha(text.toLowerCase());
     const seen=JSON.parse(await env.INBOX.get(seenKey)||"[]");
     if(items.some(i=>i.hash===h)||seen.includes(h)){
-      await touchMeta({lastReceivedAt:receivedAt,lastDuplicateAt:receivedAt,lastOutcome:"duplicate"});
+      await touchMeta({lastReceivedAt:receivedAt,lastDuplicateAt:receivedAt,lastOutcome:"duplicate",...(isOldLink?{lastReceivedViaOldAt:receivedAt}:{})});
       return json(req,{ok:true,duplicate:true});
     }
     const cfg=JSON.parse(await env.INBOX.get(cfgKey)||"null");
@@ -382,12 +445,12 @@ async fetch(req,env,ctx){
     if(cfg&&cfg.auto===false)decision.auto=false;
     const budgetAlerts=applyBudgetArrival(cfg,sum,decision);
     if(budgetAlerts.length)await env.INBOX.put(cfgKey,JSON.stringify(cfg));
-    items.push({id:Date.now()+"-"+h.slice(0,8),hash:h,text,at:receivedAt,decision});
+    items.push({id:Date.now()+"-"+h.slice(0,8),hash:h,text,at:receivedAt,decision,...(isOldLink?{viaOldLink:true}:{})});
     await env.INBOX.put(box,JSON.stringify(items.slice(-50)),{expirationTtl:60*60*24*30});
     seen.push(h);
     await env.INBOX.put(seenKey,JSON.stringify(seen.slice(-200)),{expirationTtl:60*60*24*90});
     // إشعار فوري للعملية الجديدة فقط (المكرر لا يُشعِر)
-    await touchMeta({lastReceivedAt:receivedAt,lastAcceptedAt:receivedAt,lastOutcome:decision.auto?"filed":"review"});
+    await touchMeta({lastReceivedAt:receivedAt,lastAcceptedAt:receivedAt,lastOutcome:decision.auto?"filed":"review",...(isOldLink?{lastReceivedViaOldAt:receivedAt}:{})});
     ctx.waitUntil((async()=>{await notifyAll(env,subKey,pushPayload(text,decision));
       for(const a of budgetAlerts)await notifyAll(env,subKey,budgetAlertPayload(a))})().catch(()=>{}));
     return json(req,{ok:true,queued:items.length,budgetAlerts:budgetAlerts.length});
