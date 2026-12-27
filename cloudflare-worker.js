@@ -56,15 +56,15 @@ function isAtmWithdrawal(raw){
   return false;
 }
 /* ---------- ملخص العملية للإشعار فقط (التحليل الكامل في التطبيق) ---------- */
-function summarize(raw){
+function summarize(raw,sender){
   let t=String(raw||"").replace(/[٠-٩]/g,d=>"٠١٢٣٤٥٦٧٨٩".indexOf(d)).replace(/٫/g,".").replace(/٬/g,",").replace(/ـ/g,"").replace(/\s+/g," ").trim();
   const transfer=isAtmWithdrawal(t);
-  const income=!transfer&&/received|credited|إيداع|ايداع|لحسابكم|رواتب|salary|cashback/i.test(t)&&!/debited|used for|تم خصم|خصم مبلغ/i.test(t);
-  const typeKnown=transfer||income||/debited|تم خصم|خصم مبلغ|\bsent\b|transferred|paid|purchase|used for|\bpos\b|deducted|charged|شراء|سحب|دفع|بطاقة/i.test(t);
+  const income=!transfer&&/received|credited|deposit|إيداع|ايداع|لحسابكم|رواتب|salary|cashback|تحويل وارد|استلمت/i.test(t)&&!/debited|used for|تم خصم|خصم مبلغ/i.test(t);
+  const typeKnown=transfer||income||/debited|تم خصم|خصم مبلغ|\bsent\b|transferred|paid|payment|purchase|used for|\bpos\b|deducted|charged|شراء|سحب|دفع|خصم|تحويل صادر|بطاقة/i.test(t);
   // احذف عبارة الرصيد حتى لا يُلتقط مبلغه
   const noBal=t.replace(/(رصيدك الحالي هو|رصيدك الآن|رصيدك المتاح|الرصيد|new available balance(?: is)?|available balance(?: is)?|avl\.?\s*bal\.?|balance(?: is)?)\s*:?\s*(OMR|ر\.ع\.?)?\s*[\d][\d,]*(\.\d+)?\s*(OMR|ر\.ع\.?)?/gi," ");
   let amount=null;
-  let m=noBal.match(/(?:OMR|ر\.ع\.?)\s*(\d[\d,]*\.\d+|\.\d+|\d[\d,]*)/i)||noBal.match(/(\d[\d,]*\.\d+|\.\d+|\d[\d,]*)\s*-?\s*(?:OMR|ر\.ع)/i)||noBal.match(/مبلغ\s*(\d[\d,]*\.\d+|\d[\d,]*)/)||noBal.match(/^\s*(\d[\d,]*\.\d{3})\b/);
+  let m=noBal.match(/(?:OMR|ر\.ع\.?)\s*(\d[\d,]*\.\d+|\.\d+|\d[\d,]*)/i)||noBal.match(/(\d[\d,]*\.\d+|\.\d+|\d[\d,]*)\s*-?\s*(?:OMR|ر\.ع)/i)||noBal.match(/مبلغ\s*(\d[\d,]*\.\d+|\d[\d,]*)/)||noBal.match(/^\s*(\d[\d,]*\.\d{3})\b/)||noBal.match(/(?:إيداع|ايداع|خصم|دفع|سحب|تحويل|credited|debited|deposit|paid|payment|transfer)[^\d]{0,20}(\d[\d,]*(?:\.\d{1,3})?)/i);
   if(m)amount=parseFloat(m[1].replace(/,/g,""));
   let name="";
   const pats=[
@@ -97,17 +97,30 @@ function summarize(raw){
     month=mk(y,dm[1]);
   }
   if(!month){const now=new Date(Date.now()+4*3600*1000);month=now.getUTCFullYear()+"-"+String(now.getUTCMonth()+1).padStart(2,"0")}
-  return {income,amount,name:transfer?TRANSFER_CAT:name,typeKnown,month,bank:detectBank(raw),transfer};
+  return {income,amount,name:transfer?TRANSFER_CAT:name,typeKnown,month,bank:detectBank(String(sender||""))||detectBank(raw),transfer};
 }
 
 /* ---------- تجاهل الرسائل غير البنكية + التصنيف التلقائي الواثق (نفس قواعد التطبيق) ---------- */
-function isBankNoise(raw){
-  const t=" "+String(raw||"").replace(/[٠-٩]/g,d=>"٠١٢٣٤٥٦٧٨٩".indexOf(d)).replace(/٫/g,".").replace(/٬/g,",").replace(/ـ/g,"").replace(/\s+/g," ").trim()+" ";
+// قاعدة تركي: أي رسالة تتعلق باسم بنك أو جزء من اسمه (في المرسل أو النص)
+  // وتتضمن مبلغًا وحركة (إيداع/سحب/دفع/خصم/تحويل/شراء...) تُفهم وتُصنّف،
+  // ولو بلا عملة وبلا صيغة معروفة: تصنيف واثق أو «بانتظار المراجعة» مع إشعار.
+  // الإعلان/الصيانة/الاكتتاب/رمز التحقق يبقى متجاهلًا ولو ذكر بنكًا ومبلغًا،
+  // ما لم يحمل حركة منجزة صريحة (تم خصم/تم إيداع/debited/credited...).
+function isBankNoise(text,sender){
+  const t=" "+String(text||"").replace(/[٠-٩]/g,d=>"٠١٢٣٤٥٦٧٨٩".indexOf(d)).replace(/٫/g,".").replace(/٬/g,",").replace(/ـ/g,"").replace(/\s+/g," ").trim()+" ";
   const hasAmount=/(?:OMR|ر\.?\s?ع\.?|ريال)\s*[\d,.]+|[\d,]+(?:\.\d{1,3})?\s*-?\s*(?:OMR|ر\.?\s?ع|ريال)/i.test(t)||/^\s*[\d,]+\.\d{3}\s*-?\s+.+?\s+(?:لحسابكم|من حسابكم|من حسابك)/.test(t)||/(?:withdrawal|withdrawn|سحب)[^\d]{0,30}[\d,]+(?:\.\d{1,3})?/i.test(t);
+  // مبلغ مجرد بلا عملة: عشري بكسور الريال، أو رقم ملاصق لفعل حركة/كلمة مبلغ
+  const bareAmount=/\b[\d,]+\.\d{1,3}\b/.test(t)||/(?:إيداع|ايداع|خصم|دفع|سحب|تحويل|شراء|مبلغ|credited|debited|deposit|withdrawal|withdrawn|paid|payment|transfer|purchase|amount)[^\d]{0,20}[\d,]+(?:\.\d{1,3})?/i.test(t)||/[\d,]+(?:\.\d{1,3})?[^\d]{0,15}(?:إيداع|ايداع|خصم|دفع|سحب|تحويل|credited|debited|deposit|paid|payment|transfer)/i.test(t);
   const strongMove=/تم خصم|خصم مبلغ|تم إيداع|تم ايداع|لحسابكم|رواتب|راتب|debited|credited|\bsent\b|\breceived\b|transferred|paid OMR|deposit|withdrawal|withdrawn|used for|card of a\/c|card ending|\bpos\b|point of sale|deducted|charged|عملية شراء|استخدام البطاقة|نقاط البيع/i.test(t);
+  const completedMove=/تم خصم|خصم مبلغ|تم إيداع|تم ايداع|debited|credited|withdrawn|used for|is debited|is credited/i.test(t);
+  const hardNoise=/رمز التحقق|رمز الدخول|رمز التأكيد|\bOTP\b|one[- ]time (?:code|password)|verification code|do not share/i.test(t);
+  if(hardNoise&&!completedMove)return true;
   if(hasAmount&&strongMove)return false;
-  const promo=/عرض خاص|عروض|تخفيض|احصل على|استمتع|لفترة محدودة|اشترك الآن|اشترك الان|صيانة|توقف الخدمة|انقطاع الخدمة|maintenance|service interruption|اكتتاب|طرح عام|IPO|كل عام وأنتم|عيد مبارك|رمضان كريم|تهنئة|رمز التحقق|رمز الدخول|OTP|one[- ]time (?:code|password)|verification code|أخبار|نشرة/i.test(t);
-  if(promo)return true;
+  const promo=/عرض خاص|عروض|تخفيض|احصل على|استمتع|لفترة محدودة|اشترك الآن|اشترك الان|اربح|فزت|جائزة|صيانة|توقف الخدمة|انقطاع الخدمة|maintenance|service interruption|اكتتاب|طرح عام|IPO|كل عام وأنتم|عيد مبارك|رمضان كريم|تهنئة|أخبار|نشرة/i.test(t);
+  if(promo&&!completedMove)return true;
+  const moveAny=/إيداع|ايداع|خصم|سحب|دفع|تحويل|شراء|استلمت|وارد|صادر|راتب|رواتب|رسوم|عمولة|بطاقة|cashback|credited|debited|deposit|withdraw|paid|payment|transfer|purchase|\bsent\b|\breceived\b|charged|deducted|spent|\bATM\b|\bPOS\b|\bTRF\b/i.test(t);
+  const bankRelated=!!detectBank(String(sender||"")+" "+t)||/بنك|bank/i.test(String(sender||"")+" "+t);
+  if(bankRelated&&moveAny&&(hasAmount||bareAmount))return false;
   const weakMove=/خصم|شراء|سحب|إيداع|ايداع|دفع|بطاقة|cashback|purchase|salary|تحويل وارد|استلمت|withdraw|\bATM\b|\bcard\b|payment|spent/i.test(t);
   if(hasAmount&&weakMove)return false;
   // شبكة أمان: مبلغ + مرجع حساب/بطاقة + رصيد أو تاريخ = عملية محتملة بصيغة جديدة -> مراجعة مع إشعار، لا تجاهل صامت أبدًا
@@ -184,8 +197,9 @@ function applyBudgetArrival(cfg,sum,decision){
   }
   return alerts;
 }
-function pushPayload(text,decision){
-  const s=summarize(text);
+function pushPayload(text,decision,sender){
+  const s=summarize(text,sender);
+  if(decision&&decision.bank)s.bank=decision.bank;
   const title=s.transfer?"مصروفي: سحب نقدي":s.income?"مصروفي: إيداع جديد":"مصروفي: خصم جديد";
   const amt=s.amount!=null?s.amount.toFixed(3)+" ر.ع":"عملية جديدة";
   const filed=decision&&decision.auto;
@@ -316,7 +330,7 @@ async scheduled(event,env,ctx){
 async fetch(req,env,ctx){
   const url=new URL(req.url);
   if(req.method==="OPTIONS")return new Response(null,{headers:corsHeaders(req)});
-  if(url.pathname==="/health")return json(req,{ok:true,service:"masroufi-bank",push:true,autoClassify:true,noiseFilter:true,budgetAlerts:true,monthlySummary:true,connectionStatus:true,bankLogos:true,allOmanBanks:true,commercialBanksOnly:true,favoriteBanks:true,atmWithdrawal:true,cardPurchase:true,linkRotation:true,debitedTransfer:true,inboxV2:true,keyNormalized:true,partialBankMatch:true});
+  if(url.pathname==="/health")return json(req,{ok:true,service:"masroufi-bank",push:true,autoClassify:true,noiseFilter:true,budgetAlerts:true,monthlySummary:true,connectionStatus:true,bankLogos:true,allOmanBanks:true,commercialBanksOnly:true,favoriteBanks:true,atmWithdrawal:true,cardPurchase:true,linkRotation:true,debitedTransfer:true,inboxV2:true,keyNormalized:true,partialBankMatch:true,bankNameRule:true});
   const key=(url.searchParams.get("key")||"").trim().toLowerCase();
   if(key.length<32)return json(req,{error:"unauthorized"},401);
   const rawId=await sha(key);
@@ -491,7 +505,7 @@ async fetch(req,env,ctx){
     const text=String(body.text||body.message||"").trim().slice(0,2000);
     if(!text)return json(req,{error:"empty"},400);
     const receivedAt=new Date().toISOString();
-    if(isBankNoise(text)){
+    if(isBankNoise(text,String(body.sender||"").slice(0,80))){
       // إعلان/صيانة/اكتتاب/رمز دخول: تجاهل كلي بلا تخزين محتوى ولا إشعار (عدّاد إجمالي فقط)
       const n=parseInt(await env.INBOX.get(ignKey)||"0",10)+1;
       await env.INBOX.put(ignKey,String(n));
@@ -505,7 +519,7 @@ async fetch(req,env,ctx){
       return json(req,{ok:true,duplicate:true});
     }
     const cfg=JSON.parse(await env.INBOX.get(cfgKey)||"null");
-    const sum=summarize(text);
+    const sum=summarize(text,String(body.sender||"").slice(0,80));
     const senderBank=detectBank(String(body.sender||"").slice(0,80));
     const decision={...classifyBank(sum,text,cfg),bank:senderBank||sum.bank};
     if(cfg&&cfg.auto===false)decision.auto=false;
@@ -518,7 +532,7 @@ async fetch(req,env,ctx){
     // الاتصال حتى يفرّق المستخدم بين «لم تصل» و«وصلت ولم يُرسل إشعارها».
     await touchMeta({lastReceivedAt:receivedAt,lastAcceptedAt:receivedAt,lastOutcome:decision.auto?"filed":"review",...viaPatch(receivedAt)});
     ctx.waitUntil((async()=>{const subsFound=(await gatherSubs(env,id)).length;
-      const sent=await notifyAll(env,id,pushPayload(text,decision));
+      const sent=await notifyAll(env,id,pushPayload(text,decision,String(body.sender||"").slice(0,80)));
       await touchMeta({lastPushAt:new Date().toISOString(),lastPushSent:sent,lastPushSubs:subsFound});
       for(const a of budgetAlerts)await notifyAll(env,id,budgetAlertPayload(a))})().catch(()=>{}));
     return json(req,{ok:true,queued:(await readItems()).length,budgetAlerts:budgetAlerts.length});

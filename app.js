@@ -2,7 +2,7 @@
 const SB_URL="https://vpsoxbvafsmbphuszxnt.supabase.co";
 const SB_KEY="sb_publishable_MPCLUT72GUEjpXeV91x0Ow_rPvBAIwT";
 const WORKER="https://masroufi-bank.turki-k69.workers.dev";
-const VERSION="20261227-4";
+const VERSION="20261227-5";
 const VAPID_PUBLIC="BGsPMFMtajwctzBI3wVw8QYs5CYjWfRlSvvNnhDvV9P9KYs0alsWf_HE1CiSIBCIk3OWd07jQOf73M1S0yVz8YA";
 const $=s=>document.querySelector(s);
 const esc=s=>String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
@@ -168,6 +168,8 @@ function isAtmWithdrawal(text){
 }
 // كشف البنك من صيغة رسالته نفسها (كل بنك له صيغته المميزة) — بلا تخمين عند الغموض
 function detectBank(text){
+  const rawId=String(text||"").trim().toLowerCase();
+  if(["bankmuscat","oab","nbo","sohar","dhofar","ahli","nizwa","alizz","meethaq","muzn","soharislamic","maisarah","ahliislamic"].includes(rawId))return rawId;
   const t=" "+String(text||"").replace(/ـ/g,"").replace(/\s+/g," ")+" ";  // النوافذ الإسلامية وبقية البنوك: بالاسم الصريح في الرسالة فقط، بلا تخمين صيغ
   if(/ميثاق|meethaq/i.test(t))return "meethaq";
   if(/مزن للصيرفة|muzn/i.test(t))return "muzn";
@@ -362,7 +364,7 @@ async function enterRecovery(){
 function renderRecovery(){
   $("#bottomNav").hidden=true;
   const name=session?.user?.user_metadata?.username||"";
-  $("#app").innerHTML=`<div class="auth"><div class="auth-hero"><img class="brand-mark" src="icon-symbol-512.png?v=20261227-4" alt="مصروفي"><h1>مصروفي</h1><p>استعادة كلمة المرور</p></div>
+  $("#app").innerHTML=`<div class="auth"><div class="auth-hero"><img class="brand-mark" src="icon-symbol-512.png?v=20261227-5" alt="مصروفي"><h1>مصروفي</h1><p>استعادة كلمة المرور</p></div>
   <div class="card">
   <p style="line-height:1.9;font-weight:600;color:var(--muted)">${name?`أهلًا <b>${esc(name)}</b>، `:""}ضع كلمة مرور جديدة من اختيارك، وبعد حفظها تدخل حسابك مباشرة وبياناتك كما هي.</p>
   <label>كلمة المرور الجديدة</label><input id="recPass" type="password" autocomplete="new-password" placeholder="٦ أحرف على الأقل">
@@ -503,18 +505,31 @@ function guessCat(text){const up=(text||"").toUpperCase();for(const[c,ks]of HINT
 /* ---------- التصنيف التلقائي الواثق + تجاهل الرسائل غير البنكية ---------- */
 // رسالة ليست عملية: إعلان/خبر/صيانة/اكتتاب/تهنئة/رمز دخول -> تُتجاهل كليًا بلا تسجيل ولا إشعار.
 // العملية الحقيقية (مبلغ + حركة خصم/إيداع صريحة) تمر دائمًا ولو فيها ذيل ترويجي.
-function isBankNoise(text){
-  const t=" "+String(text||"").replace(/[٠-٩]/g,d=>"٠١٢٣٤٥٦٧٨٩".indexOf(d)).replace(/ـ/g,"").replace(/\s+/g," ").trim()+" ";
+// قاعدة تركي: أي رسالة تتعلق باسم بنك أو جزء من اسمه (في المرسل أو النص)
+  // وتتضمن مبلغًا وحركة (إيداع/سحب/دفع/خصم/تحويل/شراء...) تُفهم وتُصنّف،
+  // ولو بلا عملة وبلا صيغة معروفة: تصنيف واثق أو «بانتظار المراجعة» مع إشعار.
+  // الإعلان/الصيانة/الاكتتاب/رمز التحقق يبقى متجاهلًا ولو ذكر بنكًا ومبلغًا،
+  // ما لم يحمل حركة منجزة صريحة (تم خصم/تم إيداع/debited/credited...).
+function isBankNoise(text,sender){
+  const t=" "+String(text||"").replace(/[٠-٩]/g,d=>"٠١٢٣٤٥٦٧٨٩".indexOf(d)).replace(/٫/g,".").replace(/٬/g,",").replace(/ـ/g,"").replace(/\s+/g," ").trim()+" ";
   const hasAmount=/(?:OMR|ر\.?\s?ع\.?|ريال)\s*[\d,.]+|[\d,]+(?:\.\d{1,3})?\s*-?\s*(?:OMR|ر\.?\s?ع|ريال)/i.test(t)||/^\s*[\d,]+\.\d{3}\s*-?\s+.+?\s+(?:لحسابكم|من حسابكم|من حسابك)/.test(t)||/(?:withdrawal|withdrawn|سحب)[^\d]{0,30}[\d,]+(?:\.\d{1,3})?/i.test(t);
+  // مبلغ مجرد بلا عملة: عشري بكسور الريال، أو رقم ملاصق لفعل حركة/كلمة مبلغ
+  const bareAmount=/\b[\d,]+\.\d{1,3}\b/.test(t)||/(?:إيداع|ايداع|خصم|دفع|سحب|تحويل|شراء|مبلغ|credited|debited|deposit|withdrawal|withdrawn|paid|payment|transfer|purchase|amount)[^\d]{0,20}[\d,]+(?:\.\d{1,3})?/i.test(t)||/[\d,]+(?:\.\d{1,3})?[^\d]{0,15}(?:إيداع|ايداع|خصم|دفع|سحب|تحويل|credited|debited|deposit|paid|payment|transfer)/i.test(t);
   const strongMove=/تم خصم|خصم مبلغ|تم إيداع|تم ايداع|لحسابكم|رواتب|راتب|debited|credited|\bsent\b|\breceived\b|transferred|paid OMR|deposit|withdrawal|withdrawn|used for|card of a\/c|card ending|\bpos\b|point of sale|deducted|charged|عملية شراء|استخدام البطاقة|نقاط البيع/i.test(t);
+  const completedMove=/تم خصم|خصم مبلغ|تم إيداع|تم ايداع|debited|credited|withdrawn|used for|is debited|is credited/i.test(t);
+  const hardNoise=/رمز التحقق|رمز الدخول|رمز التأكيد|\bOTP\b|one[- ]time (?:code|password)|verification code|do not share/i.test(t);
+  if(hardNoise&&!completedMove)return true;
   if(hasAmount&&strongMove)return false;
-  const promo=/عرض خاص|عروض|تخفيض|احصل على|استمتع|لفترة محدودة|اشترك الآن|اشترك الان|صيانة|توقف الخدمة|انقطاع الخدمة|maintenance|service interruption|اكتتاب|طرح عام|IPO|كل عام وأنتم|عيد مبارك|رمضان كريم|تهنئة|رمز التحقق|رمز الدخول|OTP|one[- ]time (?:code|password)|verification code|أخبار|نشرة/i.test(t);
-  if(promo)return true;
+  const promo=/عرض خاص|عروض|تخفيض|احصل على|استمتع|لفترة محدودة|اشترك الآن|اشترك الان|اربح|فزت|جائزة|صيانة|توقف الخدمة|انقطاع الخدمة|maintenance|service interruption|اكتتاب|طرح عام|IPO|كل عام وأنتم|عيد مبارك|رمضان كريم|تهنئة|أخبار|نشرة/i.test(t);
+  if(promo&&!completedMove)return true;
+  const moveAny=/إيداع|ايداع|خصم|سحب|دفع|تحويل|شراء|استلمت|وارد|صادر|راتب|رواتب|رسوم|عمولة|بطاقة|cashback|credited|debited|deposit|withdraw|paid|payment|transfer|purchase|\bsent\b|\breceived\b|charged|deducted|spent|\bATM\b|\bPOS\b|\bTRF\b/i.test(t);
+  const bankRelated=!!detectBank(String(sender||"")+" "+t)||/بنك|bank/i.test(String(sender||"")+" "+t);
+  if(bankRelated&&moveAny&&(hasAmount||bareAmount))return false;
   const weakMove=/خصم|شراء|سحب|إيداع|ايداع|دفع|بطاقة|cashback|purchase|salary|تحويل وارد|استلمت|withdraw|\bATM\b|\bcard\b|payment|spent/i.test(t);
   if(hasAmount&&weakMove)return false;
   // شبكة أمان: مبلغ + مرجع حساب/بطاقة + رصيد أو تاريخ = عملية محتملة بصيغة جديدة -> مراجعة مع إشعار، لا تجاهل صامت أبدًا
   if(hasAmount&&/a\/c|account|acct|card|حساب|بطاقة/i.test(t)&&/avl\.?\s*bal|available balance|balance|رصيد|\d{1,2}[-/]\d{1,2}[-/]\d{2,4}/i.test(t))return false;
-  return true; // لا مبلغ حركة واضح -> ليست عملية
+  return true;
 }
 const normMerchant=s=>String(s||"").toUpperCase().replace(/[^\p{L}\p{N} ]/gu," ").replace(/\s+/g," ").trim();
 function learnedMap(){
@@ -588,7 +603,9 @@ function parseBank(text){
     // عمان العربي خصم: مبلغ أول الرسالة بشرطة لاحقة ثم الجهة ثم «من حسابكم» (بلا عملة)
     new RegExp("^\\s*("+NUM+")\\s*-\\s+"),
     new RegExp("^\\s*("+NUM+")\\s+.+?\\s+من حسابكم"),
-    new RegExp("(?:خصم|شراء|دفع|سحب|مبلغ|debit(?:ed)?|purchase|used for|pos|amount|withdrawal|withdrawn|withdraw)[:\\s]*(?:OMR|ر\\.?\\s?ع\\.?)?\\s*("+NUM+")-?","i")];
+    new RegExp("(?:إيداع|ايداع|خصم|شراء|دفع|سحب|تحويل|مبلغ|credited|debited|deposit|paid|payment|transfer|purchase|used for|pos|amount|withdrawal|withdrawn|withdraw)[:\\s]*(?:OMR|ر\\.?\\s?ع\\.?)?\\s*("+NUM+")-?","i"),
+    // مبلغ مجرد بعد فعل حركة بلا عملة (قاعدة اسم البنك + مبلغ + حركة)
+    new RegExp("(?:إيداع|ايداع|خصم|دفع|سحب|تحويل|credited|debited|deposit|paid|payment|transfer)[^\\d]{0,20}("+NUM+")","i")];
   for(const p of amtPats){m=tNoBal.match(p);if(m){amount=parseFloat(m[1].replace(/,/g,""));break}}
   let date=today();
   const mkDate=(y,mo,d)=>{y=+y;mo=+mo;d=+d;if(mo<1||mo>12||d<1||d>31)return null;return y+"-"+String(mo).padStart(2,"0")+"-"+String(d).padStart(2,"0")};
@@ -629,14 +646,14 @@ function parseBank(text){
     .replace(/^(?:تحويل(?:\s+وارد)?|إيداع|ايداع)\s+من\s+/,"").replace(/^من\s+/,"")
     .replace(/\s+في\s+(?:حسابك|حسابكم|حسابي).*$/,"").replace(/\s+في\s+\d.*$/,"").trim();
   const transfer=isAtmWithdrawal(text);
-  const expense=transfer||/\bsent\b|\bdebited?\b|\bpurchase\b|used for|\bpos\b|deducted|charged|خصم|شراء|سحب|دفع|استخدام البطاقة|عملية شراء|حوّلت|حولت|أرسلت|ارسلت/i.test(t);
+  const expense=transfer||/\bsent\b|\bdebited?\b|\bpurchase\b|used for|\bpos\b|deducted|charged|\bpaid\b|\bpayment\b|تحويل صادر|خصم|شراء|سحب|دفع|استخدام البطاقة|عملية شراء|حوّلت|حولت|أرسلت|ارسلت/i.test(t);
   const income=!expense&&/إيداع|ايداع|راتب|رواتب|لحسابكم|cashback|credited|deposit|salary|تحويل وارد|أُضيف|اضيف|\breceived\b|استلمت|وارد/i.test(t);
   if(transfer)merchant=TRANSFER_CAT;
   return{amount,merchant,date,balance,bank:detectBank(text),transfer,type:income?"income":"expense",typeKnown:expense||income,category:transfer?TRANSFER_CAT:income?"دخل":guessCat(merchant+" "+t)};
 }
 async function hashText(s){try{const b=await crypto.subtle.digest("SHA-256",new TextEncoder().encode(s.trim().toLowerCase()));return[...new Uint8Array(b)].map(x=>x.toString(16).padStart(2,"0")).join("")}catch(e){let h=0;for(const c of s)h=((h<<5)-h+c.charCodeAt(0))|0;return"h"+h}}
 async function addPendingFromText(text,source,decision){
-  if(isBankNoise(text))return"ignored";
+  if(isBankNoise(text,decision&&decision.bank?decision.bank:""))return"ignored";
   const h=await hashText(text);
   if(seenHashes.includes(h)||pending.some(p=>p.hash===h))return"dup";
   const p=parseBank(text);
@@ -670,7 +687,7 @@ async function addPendingFromText(text,source,decision){
 
 /* ---------- العرض ---------- */
 function topBar(title,sub){
-  return `<div class="topbar"><div class="brand"><img class="brand-mark" src="icon-symbol-512.png?v=20261227-4" alt="مصروفي"><div><h1>${esc(title)}</h1><small>${esc(sub||"")}</small></div></div>
+  return `<div class="topbar"><div class="brand"><img class="brand-mark" src="icon-symbol-512.png?v=20261227-5" alt="مصروفي"><div><h1>${esc(title)}</h1><small>${esc(sub||"")}</small></div></div>
   <button class="icon-btn" data-act="review" aria-label="بانتظار المراجعة" style="color:var(--deep)">${icon("bell")}${pending.length?`<span class="badge">${pending.length}</span>`:""}</button></div>`;
 }
 function txRow(t){
@@ -1043,7 +1060,7 @@ function renderSettings(){
 }
 function renderConfirmEmail(email){
   $("#bottomNav").hidden=true;
-  $("#app").innerHTML=`<div class="auth"><div class="auth-hero"><img class="brand-mark" src="icon-symbol-512.png?v=20261227-4" alt="مصروفي"><h1>مصروفي</h1><p>تأكيد البريد الإلكتروني</p></div>
+  $("#app").innerHTML=`<div class="auth"><div class="auth-hero"><img class="brand-mark" src="icon-symbol-512.png?v=20261227-5" alt="مصروفي"><h1>مصروفي</h1><p>تأكيد البريد الإلكتروني</p></div>
   <div class="card">
   <div class="info" style="line-height:1.9;text-align:start">أرسلنا رابط التأكيد إلى بريدك <b dir="ltr">${esc(email)}</b>، افتحه ثم سجّل دخولك. إن لم تجد الرسالة ابحث في «البريد غير المرغوب».</div>
   <div id="confirmMsg"></div>
@@ -1064,7 +1081,7 @@ function renderConfirmEmail(email){
   };
 }
 function renderAuth(){
-  $("#app").innerHTML=`<div class="auth"><div class="auth-hero"><img class="brand-mark" src="icon-symbol-512.png?v=20261227-4" alt="مصروفي"><h1>مصروفي</h1><p>مصروفاتك مرتبة، ورسائل بنكك تُسجَّل عنك</p></div>
+  $("#app").innerHTML=`<div class="auth"><div class="auth-hero"><img class="brand-mark" src="icon-symbol-512.png?v=20261227-5" alt="مصروفي"><h1>مصروفي</h1><p>مصروفاتك مرتبة، ورسائل بنكك تُسجَّل عنك</p></div>
   <div class="card"><div class="seg"><button id="tabLogin" class="on-inc">تسجيل الدخول</button><button id="tabSignup">حساب جديد</button></div>
   <label id="authUserLabel">اسم المستخدم أو البريد الإلكتروني</label><input id="authUser" autocomplete="username" placeholder="اسمك أو بريدك">
   <div id="emailRow" hidden><label>البريد الإلكتروني</label><input id="authEmail" type="email" autocomplete="email" inputmode="email" dir="ltr" style="text-align:left" placeholder="name@example.com">
