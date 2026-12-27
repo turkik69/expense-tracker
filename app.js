@@ -2,7 +2,7 @@
 const SB_URL="https://vpsoxbvafsmbphuszxnt.supabase.co";
 const SB_KEY="sb_publishable_MPCLUT72GUEjpXeV91x0Ow_rPvBAIwT";
 const WORKER="https://masroufi-bank.turki-k69.workers.dev";
-const VERSION="20261227-3";
+const VERSION="20261227-4";
 const VAPID_PUBLIC="BGsPMFMtajwctzBI3wVw8QYs5CYjWfRlSvvNnhDvV9P9KYs0alsWf_HE1CiSIBCIk3OWd07jQOf73M1S0yVz8YA";
 const $=s=>document.querySelector(s);
 const esc=s=>String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
@@ -168,8 +168,7 @@ function isAtmWithdrawal(text){
 }
 // كشف البنك من صيغة رسالته نفسها (كل بنك له صيغته المميزة) — بلا تخمين عند الغموض
 function detectBank(text){
-  const t=" "+String(text||"").replace(/ـ/g,"").replace(/\s+/g," ")+" ";
-  // النوافذ الإسلامية وبقية البنوك: بالاسم الصريح في الرسالة فقط، بلا تخمين صيغ
+  const t=" "+String(text||"").replace(/ـ/g,"").replace(/\s+/g," ")+" ";  // النوافذ الإسلامية وبقية البنوك: بالاسم الصريح في الرسالة فقط، بلا تخمين صيغ
   if(/ميثاق|meethaq/i.test(t))return "meethaq";
   if(/مزن للصيرفة|muzn/i.test(t))return "muzn";
   if(/صحار الإسلامي|sohar islamic/i.test(t))return "soharislamic";
@@ -183,6 +182,15 @@ function detectBank(text){
   if(/بنك مسقط|bank\s?muscat|OMBMCT|you have (?:sent|received|withdrawn)|is (?:credited|debited) (?:to|from) your a\/c|new available balance|card of a\/c|avl\.?\s*bal|withdrawn from your a\/c/i.test(t))return "bankmuscat";
   if(/البنك الوطني|\bNBO\b|تم خصم\s*OMR|تم إيداع\s*OMR|تم ايداع\s*OMR|رصيدك الآن\s*OMR/i.test(t))return "nbo";
   if(/عمان العربي|oman arab|لحسابكم|من حسابكم|بطاقة الخصم المباشر|شراء\s*(?:إلكتروني|الكتروني|إلكترون|الكترون)/i.test(t))return "oab";
+  // كشف جزئي: بعض حروف اسم البنك تكفي (SoharIntl/Sohar.Intl/bankmuscat/مسقط/الوطني/العربي)
+  // بعد تجريد المسافات والنقاط وعلامات الترقيم وحالة الأحرف، مع حرّاس ضد النسبة الخاطئة.
+  const c=t.toLowerCase().replace(/[^a-z0-9\u0600-\u06FF]/g,"");
+  if(c.includes("soharislamic")||c.includes("صحارالاسلامي")||c.includes("صحارالإسلامي"))return "soharislamic";
+  if(c.includes("ahliislamic")||c.includes("الأهليالاسلامي")||c.includes("الأهليالإسلامي"))return "ahliislamic";
+  if(c.includes("sohar")||c.includes("صحار"))return "sohar";
+  if(c.includes("omanarab")||c.includes("عمانالعربي")||c.includes("العربي"))return "oab";
+  if(c.includes("muscat")||c.includes("مسقط"))return "bankmuscat";
+  if((c.includes("nbo")||c.includes("الوطني"))&&!c.includes("قطر"))return "nbo";
   return "";
 }
 let bankMap={};try{bankMap=JSON.parse(localStorage.getItem("masroufi_tx_banks")||"{}")}catch(e){bankMap={}}
@@ -354,7 +362,7 @@ async function enterRecovery(){
 function renderRecovery(){
   $("#bottomNav").hidden=true;
   const name=session?.user?.user_metadata?.username||"";
-  $("#app").innerHTML=`<div class="auth"><div class="auth-hero"><img class="brand-mark" src="icon-symbol-512.png?v=20261227-3" alt="مصروفي"><h1>مصروفي</h1><p>استعادة كلمة المرور</p></div>
+  $("#app").innerHTML=`<div class="auth"><div class="auth-hero"><img class="brand-mark" src="icon-symbol-512.png?v=20261227-4" alt="مصروفي"><h1>مصروفي</h1><p>استعادة كلمة المرور</p></div>
   <div class="card">
   <p style="line-height:1.9;font-weight:600;color:var(--muted)">${name?`أهلًا <b>${esc(name)}</b>، `:""}ضع كلمة مرور جديدة من اختيارك، وبعد حفظها تدخل حسابك مباشرة وبياناتك كما هي.</p>
   <label>كلمة المرور الجديدة</label><input id="recPass" type="password" autocomplete="new-password" placeholder="٦ أحرف على الأقل">
@@ -662,7 +670,7 @@ async function addPendingFromText(text,source,decision){
 
 /* ---------- العرض ---------- */
 function topBar(title,sub){
-  return `<div class="topbar"><div class="brand"><img class="brand-mark" src="icon-symbol-512.png?v=20261227-3" alt="مصروفي"><div><h1>${esc(title)}</h1><small>${esc(sub||"")}</small></div></div>
+  return `<div class="topbar"><div class="brand"><img class="brand-mark" src="icon-symbol-512.png?v=20261227-4" alt="مصروفي"><div><h1>${esc(title)}</h1><small>${esc(sub||"")}</small></div></div>
   <button class="icon-btn" data-act="review" aria-label="بانتظار المراجعة" style="color:var(--deep)">${icon("bell")}${pending.length?`<span class="badge">${pending.length}</span>`:""}</button></div>`;
 }
 function txRow(t){
@@ -1035,7 +1043,7 @@ function renderSettings(){
 }
 function renderConfirmEmail(email){
   $("#bottomNav").hidden=true;
-  $("#app").innerHTML=`<div class="auth"><div class="auth-hero"><img class="brand-mark" src="icon-symbol-512.png?v=20261227-3" alt="مصروفي"><h1>مصروفي</h1><p>تأكيد البريد الإلكتروني</p></div>
+  $("#app").innerHTML=`<div class="auth"><div class="auth-hero"><img class="brand-mark" src="icon-symbol-512.png?v=20261227-4" alt="مصروفي"><h1>مصروفي</h1><p>تأكيد البريد الإلكتروني</p></div>
   <div class="card">
   <div class="info" style="line-height:1.9;text-align:start">أرسلنا رابط التأكيد إلى بريدك <b dir="ltr">${esc(email)}</b>، افتحه ثم سجّل دخولك. إن لم تجد الرسالة ابحث في «البريد غير المرغوب».</div>
   <div id="confirmMsg"></div>
@@ -1056,7 +1064,7 @@ function renderConfirmEmail(email){
   };
 }
 function renderAuth(){
-  $("#app").innerHTML=`<div class="auth"><div class="auth-hero"><img class="brand-mark" src="icon-symbol-512.png?v=20261227-3" alt="مصروفي"><h1>مصروفي</h1><p>مصروفاتك مرتبة، ورسائل بنكك تُسجَّل عنك</p></div>
+  $("#app").innerHTML=`<div class="auth"><div class="auth-hero"><img class="brand-mark" src="icon-symbol-512.png?v=20261227-4" alt="مصروفي"><h1>مصروفي</h1><p>مصروفاتك مرتبة، ورسائل بنكك تُسجَّل عنك</p></div>
   <div class="card"><div class="seg"><button id="tabLogin" class="on-inc">تسجيل الدخول</button><button id="tabSignup">حساب جديد</button></div>
   <label id="authUserLabel">اسم المستخدم أو البريد الإلكتروني</label><input id="authUser" autocomplete="username" placeholder="اسمك أو بريدك">
   <div id="emailRow" hidden><label>البريد الإلكتروني</label><input id="authEmail" type="email" autocomplete="email" inputmode="email" dir="ltr" style="text-align:left" placeholder="name@example.com">
