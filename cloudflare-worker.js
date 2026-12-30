@@ -11,7 +11,7 @@ function corsHeaders(req){
   return {"Access-Control-Allow-Origin":ALLOWED_ORIGINS.has(o)?o:"https://byyassmin.com",
     "Access-Control-Allow-Methods":"GET,POST,OPTIONS","Access-Control-Allow-Headers":"Content-Type","Vary":"Origin"};
 }
-const json=(req,o,st=200)=>new Response(JSON.stringify(o),{status:st,headers:{"Content-Type":"application/json",...corsHeaders(req)}});
+const json=(req,o,st=200)=>new Response(JSON.stringify(o),{status:st,headers:{"Content-Type":"application/json","X-Content-Type-Options":"nosniff","Cache-Control":"no-store","Referrer-Policy":"no-referrer","X-Frame-Options":"DENY",...corsHeaders(req)}});
 const b64u=b=>{let s="";const u=new Uint8Array(b);for(let i=0;i<u.length;i+=8192)s+=String.fromCharCode(...u.subarray(i,i+8192));return btoa(s).replace(/\+/g,"-").replace(/\//g,"_").replace(/=+$/,"")};
 const b64uDec=s=>{s=String(s).replace(/-/g,"+").replace(/_/g,"/");while(s.length%4)s+="=";const bin=atob(s);const u=new Uint8Array(bin.length);for(let i=0;i<bin.length;i++)u[i]=bin.charCodeAt(i);return u};
 const concat=(...arrs)=>{const n=arrs.reduce((a,x)=>a+x.length,0);const out=new Uint8Array(n);let o=0;for(const a of arrs){out.set(a,o);o+=a.length}return out};
@@ -269,7 +269,11 @@ async function vapidAuth(env,endpoint){
   const sig=await crypto.subtle.sign({name:"ECDSA",hash:"SHA-256"},key,enc.encode(unsigned));
   return "vapid t="+unsigned+"."+b64u(sig)+", k="+env.VAPID_PUBLIC_KEY;
 }
+function validPushEndpoint(endpoint){let u;try{u=new URL(endpoint)}catch(e){return false}
+  if(u.protocol!=="https:")return false;const h=u.hostname.toLowerCase();
+  return h==="fcm.googleapis.com"||h.endsWith(".push.apple.com")||h==="updates.push.services.mozilla.com"||h.endsWith(".notify.windows.com");}
 async function sendPush(env,sub,payloadObj){
+  if(!validPushEndpoint(sub.endpoint))return 410;
   const body=await encryptPayload(sub,payloadObj);
   const r=await fetch(sub.endpoint,{method:"POST",headers:{
     "Content-Encoding":"aes128gcm","Content-Type":"application/octet-stream",
@@ -464,7 +468,7 @@ async fetch(req,env,ctx){
   if(url.pathname==="/subscribe"&&req.method==="POST"){
     let body={};try{body=await req.json()}catch(e){}
     const sub=body.subscription;
-    if(!sub||!sub.endpoint||!sub.keys||!sub.keys.p256dh||!sub.keys.auth)return json(req,{error:"bad subscription"},400);
+    if(!sub||!sub.endpoint||!sub.keys||!sub.keys.p256dh||!sub.keys.auth||!validPushEndpoint(sub.endpoint))return json(req,{error:"bad subscription"},400);
     const subs=JSON.parse(await env.INBOX.get(subKey)||"[]").filter(s=>s.endpoint!==sub.endpoint);
     subs.push({endpoint:sub.endpoint,keys:{p256dh:sub.keys.p256dh,auth:sub.keys.auth},at:new Date().toISOString()});
     await env.INBOX.put(subKey,JSON.stringify(subs.slice(-5)));
@@ -533,7 +537,7 @@ async fetch(req,env,ctx){
     /* توافق مع إجراءات الاختصارات الحالية مهما كان شكل إرسالها: JSON بحقل
        text وحده أو مع sender، أو قيمة متداخلة (محتوى/مرسل ككائن)، أو نموذج،
        أو نص خام. لا نطلب من المستخدم تعديل أتمتته لتناسب الخادم. */
-    let body={};const rawBody=await req.text().catch(()=>"");
+    let body={};const rawBody=(await req.text().catch(()=>"")).slice(0,65536);
     try{body=JSON.parse(rawBody||"{}")}catch(e){
       const form=new URLSearchParams(rawBody);
       if(form.get("text")||form.get("message"))body={text:form.get("text")||form.get("message"),sender:form.get("sender")||""};
