@@ -2,14 +2,16 @@
 const SB_URL="https://vpsoxbvafsmbphuszxnt.supabase.co";
 const SB_KEY="sb_publishable_MPCLUT72GUEjpXeV91x0Ow_rPvBAIwT";
 const WORKER="https://masroufi-bank.turki-k69.workers.dev";
-const VERSION="20261230-1";
+const VERSION="20270101-1";
 const VAPID_PUBLIC="BGsPMFMtajwctzBI3wVw8QYs5CYjWfRlSvvNnhDvV9P9KYs0alsWf_HE1CiSIBCIk3OWd07jQOf73M1S0yVz8YA";
 const $=s=>document.querySelector(s);
 const esc=s=>String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 const fmt=n=>Number(n||0).toLocaleString("ar-OM",{minimumFractionDigits:3,maximumFractionDigits:3});
 const fmt0=n=>Number(n||0).toLocaleString("ar-OM",{maximumFractionDigits:0});
-const today=()=>{const d=new Date();return d.getFullYear()+"-"+String(d.getMonth()+1).padStart(2,"0")+"-"+String(d.getDate()).padStart(2,"0")};
-const monthKey=d=>String(d).slice(0,7);
+// الدورة المالية: من يوم ٢٠ إلى يوم ١٩ من الشهر التالي بتوقيت مسقط (طلب تركي ٢٠٢٧-٠١-٠١)
+const today=()=>{try{return new Intl.DateTimeFormat("en-CA",{timeZone:"Asia/Muscat",year:"numeric",month:"2-digit",day:"2-digit"}).format(new Date())}catch(e){const d=new Date(Date.now()+4*3600*1000);return d.toISOString().slice(0,10)}};
+// مفتاح الدورة = شهر بدايتها: ٢٠ ديسمبر–١٩ يناير مفتاحها 2026-12
+const monthKey=d=>{const m=String(d).match(/^(\d{4})-(\d{2})-(\d{2})/);if(!m)return String(d).slice(0,7);let y=+m[1],mo=+m[2];if(+m[3]<20){mo--;if(mo===0){mo=12;y--}}return y+"-"+String(mo).padStart(2,"0")};
 function fmtDate(d){try{return new Date(d+"T12:00:00").toLocaleDateString("ar-OM",{weekday:"long",day:"numeric",month:"long"})}catch(e){return d}}
 function toast(msg){const t=$("#toast");t.textContent=msg;t.classList.add("show");clearTimeout(t._h);t._h=setTimeout(()=>t.classList.remove("show"),3200)}
 
@@ -364,7 +366,7 @@ async function enterRecovery(){
 function renderRecovery(){
   $("#bottomNav").hidden=true;
   const name=session?.user?.user_metadata?.username||"";
-  $("#app").innerHTML=`<div class="auth"><div class="auth-hero"><img class="brand-mark" src="icon-symbol-512.png?v=20261230-1" alt="مصروفي"><h1>مصروفي</h1><p>استعادة كلمة المرور</p></div>
+  $("#app").innerHTML=`<div class="auth"><div class="auth-hero"><img class="brand-mark" src="icon-symbol-512.png?v=20270101-1" alt="مصروفي"><h1>مصروفي</h1><p>استعادة كلمة المرور</p></div>
   <div class="card">
   <p style="line-height:1.9;font-weight:600;color:var(--muted)">${name?`أهلًا <b>${esc(name)}</b>، `:""}ضع كلمة مرور جديدة من اختيارك، وبعد حفظها تدخل حسابك مباشرة وبياناتك كما هي.</p>
   <label>كلمة المرور الجديدة</label><input id="recPass" type="password" autocomplete="new-password" placeholder="٦ أحرف على الأقل">
@@ -460,11 +462,12 @@ function catTotals(list){const m={};for(const t of list)if(t.type!=="income"&&!i
 /* ---------- تنبيهات الميزانية والملخص الشهري ---------- */
 const txsOfMonth=k=>txs.filter(t=>monthKey(t.date)===k);
 function shiftMonth(k,n){const[y,m]=k.split("-").map(Number);const d=new Date(y,m-1+n,1);return d.getFullYear()+"-"+String(d.getMonth()+1).padStart(2,"0")}
-function monthLabel(k){const[y,m]=k.split("-").map(Number);return new Date(y,m-1,1).toLocaleDateString("ar-OM",{month:"long",year:"numeric"})}
+function monthLabel(k){const[y,m]=k.split("-").map(Number);const a=new Date(y,m-1,20),b=new Date(y,m,19);const f=(d,yr)=>d.toLocaleDateString("ar-OM",{day:"numeric",month:"long",...(yr?{year:"numeric"}:{})});return "دورة "+f(a,a.getFullYear()!==b.getFullYear())+" – "+f(b,true)}
+function cycleShort(k){const[y,m]=k.split("-").map(Number);return new Date(y,m-1,20).toLocaleDateString("ar-OM",{day:"numeric",month:"short"})}
 function budgetRows(month){
   const list=txsOfMonth(month),ct=Object.fromEntries(catTotals(list).map(c=>[c.name,c.total]));
   const rows=cats.filter(c=>+c.limit_amount>0).map(c=>{const spent=ct[c.name]||0,limit=+c.limit_amount;return{name:c.name,spent,limit,pct:spent/limit*100,remaining:limit-spent}});
-  if(monthlyBudget>0){const spent=totals(list).expense;rows.push({name:"ميزانية الشهر كاملة",spent,limit:monthlyBudget,pct:spent/monthlyBudget*100,remaining:monthlyBudget-spent,total:true})}
+  if(monthlyBudget>0){const spent=totals(list).expense;rows.push({name:"ميزانية الدورة كاملة",spent,limit:monthlyBudget,pct:spent/monthlyBudget*100,remaining:monthlyBudget-spent,total:true})}
   return rows;
 }
 const budgetAlertKey=(month,name,thr)=>month+"|"+name+"|"+thr;
@@ -687,7 +690,7 @@ async function addPendingFromText(text,source,decision){
 
 /* ---------- العرض ---------- */
 function topBar(title,sub){
-  return `<div class="topbar"><div class="brand"><img class="brand-mark" src="icon-symbol-512.png?v=20261230-1" alt="مصروفي"><div><h1>${esc(title)}</h1><small>${esc(sub||"")}</small></div></div>
+  return `<div class="topbar"><div class="brand"><img class="brand-mark" src="icon-symbol-512.png?v=20270101-1" alt="مصروفي"><div><h1>${esc(title)}</h1><small>${esc(sub||"")}</small></div></div>
   <button class="icon-btn" data-act="review" aria-label="بانتظار المراجعة" style="color:var(--deep)">${icon("bell")}${pending.length?`<span class="badge">${pending.length}</span>`:""}</button></div>`;
 }
 function txRow(t){
@@ -714,9 +717,9 @@ function renderHome(){
   const top=catTotals(mt).slice(0,4),max=top[0]?.total||1;
   const recent=[...txs].sort((a,b)=>a.date<b.date?1:-1).slice(0,5);
   $("#app").innerHTML=`<div class="screen">${topBar("مصروفي",username?"أهلًا "+username:"")}
-  <section class="hero"><p class="hello">${new Date().toLocaleDateString("ar-OM",{month:"long",year:"numeric"})}</p>
+  <section class="hero"><p class="hello">${monthLabel(curMonth())}</p>
   <div class="balance">${fmt(Math.abs(remain))} <small>ر.ع</small></div>
-  <p class="sub">${monthlyBudget?(remain>=0?"المتبقي من ميزانية الشهر":"تجاوزت ميزانية الشهر بـ "+fmt(-remain)+" ر.ع"):"صافي هذا الشهر (الدخل − المصروف)"}</p>
+  <p class="sub">${monthlyBudget?(remain>=0?"المتبقي من ميزانية الدورة":"تجاوزت ميزانية الدورة بـ "+fmt(-remain)+" ر.ع"):"صافي هذه الدورة (الدخل − المصروف)"}</p>
   <div class="hero-stats">
     <div class="hero-stat"><small>المصروف</small><b>${fmt(tot.expense)}</b></div>
     <div class="hero-stat"><small>الدخل</small><b>${fmt(tot.income)}</b></div>
@@ -726,12 +729,12 @@ function renderHome(){
   ${pending.length?`<button class="card review-card" data-act="review" style="width:100%;text-align:start;display:flex;gap:13px;align-items:center">${tileIcon("msg","#fdf0d5","#96690f")}<span style="flex:1"><b>${pending.length} عملية من رسائل البنك بانتظار مراجعتك</b><br><small style="color:var(--muted);font-weight:700">راجعها وعدّل العنصر ثم اعتمدها</small></span>${icon("check")}</button>`:""}
   ${(()=>{const hot=budgetRows(curMonth()).filter(r=>r.pct>=80);return hot.length?`<button class="card budget-alert-card" data-act="nav" data-id="budget" style="width:100%;text-align:start;display:flex;gap:13px;align-items:center">${tileIcon("bell","#fdf0d5","#96690f")}<span style="flex:1"><b>تنبيه ميزانية: ${hot.map(r=>"«"+esc(r.name)+"» "+fmt0(r.pct)+"٪").join("، ")}</b><br><small style="color:var(--muted);font-weight:700">اضغط لمراجعة حدودك والمتبقي لكل تصنيف</small></span></button>`:""})()}
   ${!(favBanks||[]).length?`<button class="card review-card" data-act="openFavBanks" style="width:100%;text-align:start;display:flex;gap:13px;align-items:center">${tileIcon("bank","#e8eefc","#3b62c4")}<span style="flex:1"><b>اختر بنوكك</b><br><small style="color:var(--muted);font-weight:700">أضف البنوك التجارية التي تستعملها لتظهر وحدها عند إدخال عملياتك</small></span>${icon("plus")}</button>`:""}
-  <button class="card summary-entry" data-act="openSummary" style="width:100%;text-align:start;display:flex;gap:13px;align-items:center">${tileIcon("chart","#e2f5ea","#159a6c")}<span style="flex:1"><b>ملخص الشهر</b><br><small style="color:var(--muted);font-weight:700">دخلك ومصروفك وأعلى تصنيفاتك مقارنة بالشهر الماضي</small></span><b style="color:var(--emerald)">افتح</b></button>
+  <button class="card summary-entry" data-act="openSummary" style="width:100%;text-align:start;display:flex;gap:13px;align-items:center">${tileIcon("chart","#e2f5ea","#159a6c")}<span style="flex:1"><b>ملخص الدورة</b><br><small style="color:var(--muted);font-weight:700">دخلك ومصروفك وأعلى تصنيفاتك مقارنة بالدورة الماضية (٢٠ إلى ١٩)</small></span><b style="color:var(--emerald)">افتح</b></button>
   <div class="section-head"><h2>إضافة سريعة</h2><button class="link" data-act="paste">لصق رسالة بنك</button></div>
   <div class="quick-grid">${presets.slice(0,8).map(p=>`<button class="quick" data-act="preset" data-id="${p.id}">${tile(p.label)}${esc(p.label)}</button>`).join("")}</div>
   <div class="section-head"><h2>أين يذهب مالك؟</h2><button class="link" data-act="nav" data-id="stats">الكل</button></div>
-  <div class="card">${top.length?top.map(c=>{const s=catStyle(c.name);return `<div class="bar-row"><div class="bar-top">${tile(c.name,1)}<b>${esc(c.name)}</b><span>${fmt(c.total)} ر.ع</span></div><div class="bar"><i style="width:${c.total/max*100}%;background:${s.fg}"></i></div></div>`}).join(""):`<div class="empty">${tileIcon("spark","#e2f5ea","#159a6c")}لا مصروفات هذا الشهر بعد</div>`}</div>
-  ${bankCard(mt,"حسب الحساب هذا الشهر")}
+  <div class="card">${top.length?top.map(c=>{const s=catStyle(c.name);return `<div class="bar-row"><div class="bar-top">${tile(c.name,1)}<b>${esc(c.name)}</b><span>${fmt(c.total)} ر.ع</span></div><div class="bar"><i style="width:${c.total/max*100}%;background:${s.fg}"></i></div></div>`}).join(""):`<div class="empty">${tileIcon("spark","#e2f5ea","#159a6c")}لا مصروفات في هذه الدورة بعد</div>`}</div>
+  ${bankCard(mt,"حسب الحساب هذه الدورة")}
   <div class="section-head"><h2>آخر العمليات</h2><button class="link" data-act="nav" data-id="txs">الكل</button></div>
   ${recent.length?recent.map(txRow).join(""):`<div class="card empty">${tileIcon("wallet","#e2f5ea","#159a6c")}اضغط زر الإضافة وسجّل أول عملية</div>`}
   </div>`;
@@ -776,20 +779,20 @@ function renderStats(){
   const colors=["#159a6c","#d9634a","#3b62c4","#8b46c7","#d9a94f","#12809c","#d13d6e","#96690f"];
   let acc=0;const total=ct.reduce((s,c)=>s+c.total,0)||1;
   const grad=ct.length?ct.map((c,i)=>{const from=acc/total*360;acc+=c.total;return `${colors[i%8]} ${from}deg ${acc/total*360}deg`}).join(","):"#e5ddcb 0deg 360deg";
-  const months=[];const now=new Date();
-  for(let i=5;i>=0;i--){const d=new Date(now.getFullYear(),now.getMonth()-i,1);const k=d.getFullYear()+"-"+String(d.getMonth()+1).padStart(2,"0");
-    months.push({label:d.toLocaleDateString("ar-OM",{month:"short"}),val:totals(txs.filter(t=>monthKey(t.date)===k)).expense,now:i===0})}
+  const months=[];
+  for(let i=5;i>=0;i--){const k=shiftMonth(curMonth(),-i);
+    months.push({label:cycleShort(k),val:totals(txsOfMonth(k)).expense,now:i===0})}
   const maxM=Math.max(...months.map(m=>m.val),1);
-  $("#app").innerHTML=`<div class="screen">${topBar("الإحصائيات",new Date().toLocaleDateString("ar-OM",{month:"long",year:"numeric"}))}
-  <button class="card summary-entry" data-act="openSummary" style="width:100%;text-align:start;display:flex;gap:13px;align-items:center">${tileIcon("cal","#e2f5ea","#159a6c")}<span style="flex:1"><b>ملخص الشهر الكامل</b><br><small style="color:var(--muted);font-weight:700">الأعلى صرفًا والمقارنة بالشهر الماضي والالتزام بالميزانيات</small></span><b style="color:var(--emerald)">افتح</b></button>
+  $("#app").innerHTML=`<div class="screen">${topBar("الإحصائيات",monthLabel(curMonth()))}
+  <button class="card summary-entry" data-act="openSummary" style="width:100%;text-align:start;display:flex;gap:13px;align-items:center">${tileIcon("cal","#e2f5ea","#159a6c")}<span style="flex:1"><b>ملخص الدورة الكامل</b><br><small style="color:var(--muted);font-weight:700">الأعلى صرفًا والمقارنة بالدورة الماضية والالتزام بالميزانيات</small></span><b style="color:var(--emerald)">افتح</b></button>
   <div class="card"><div class="donut-wrap"><div class="donut" style="background:conic-gradient(${grad})"><div class="donut-hole">${fmt(tot.expense)}<br><small>ر.ع مصروف</small></div></div>
   <div class="legend">${ct.slice(0,6).map((c,i)=>`<div><span class="dot" style="background:${colors[i%8]}"></span>${esc(c.name)}<b>${fmt0(c.total/total*100)}٪</b></div>`).join("")||"<div>لا مصروفات بعد</div>"}</div></div></div>
   <div class="card"><div class="row-between"><span>الدخل</span><b class="amt-inc">+${fmt(tot.income)} ر.ع</b></div>
   <div class="row-between"><span>المصروف</span><b class="amt-exp">−${fmt(tot.expense)} ر.ع</b></div>
   <div class="row-between"><span>الصافي</span><b>${fmt(tot.net)} ر.ع</b></div>
   ${tot.transfers?`<div class="row-between"><span>سحوبات نقدية (تحويل للنقدي)</span><b class="amt-trf">⇄ ${fmt(tot.transfers)} ر.ع</b></div>`:""}<div class="row-between"><span>عدد العمليات</span><b>${mt.length}</b></div></div>
-  ${bankCard(mt,"حسب الحساب هذا الشهر")}
-  <div class="section-head"><h2>المصروف آخر ٦ أشهر</h2></div>
+  ${bankCard(mt,"حسب الحساب هذه الدورة")}
+  <div class="section-head"><h2>المصروف آخر ٦ دورات</h2></div>
   <div class="card"><div class="month-bars">${months.map(m=>`<div class="month-col ${m.now?"now":""}"><small>${fmt0(m.val)}</small><i style="height:${Math.max(4,m.val/maxM*78)}%"></i><small>${m.label}</small></div>`).join("")}</div></div>
   <div class="section-head"><h2>فترات سابقة</h2></div>
   ${archives.length?archives.map(a=>`<div class="card"><div class="row-between"><span>${fmtDate(String(a.period_start).slice(0,10))} — ${fmtDate(String(a.period_end).slice(0,10))}</span></div>
@@ -806,18 +809,18 @@ function renderSummary(){
   const top=ct.slice(0,6),max=top[0]?.total||1;
   const largest=list.filter(t=>t.type!=="income"&&!isTransfer(t)).sort((a,b)=>+b.amount-+a.amount).slice(0,5);
   const rows=budgetRows(month);
-  const delta=(cur,old,goodUp)=>{if(!hasPrev)return `<small class="delta-flat">لا بيانات للشهر السابق</small>`;
-    const d=cur-old;if(Math.abs(d)<0.0005)return `<small class="delta-flat">مثل الشهر الماضي</small>`;
+  const delta=(cur,old,goodUp)=>{if(!hasPrev)return `<small class="delta-flat">لا بيانات للدورة السابقة</small>`;
+    const d=cur-old;if(Math.abs(d)<0.0005)return `<small class="delta-flat">مثل الدورة الماضية</small>`;
     const good=goodUp?d>0:d<0,pct=old?Math.abs(d/old*100):null;
-    return `<small class="${good?"delta-good":"delta-bad"}">${d>0?"▲":"▼"} ${fmt(Math.abs(d))} ر.ع${pct!=null?" ("+fmt0(pct)+"٪)":""} عن الشهر الماضي</small>`};
-  $("#app").innerHTML=`<div class="screen">${topBar("ملخص الشهر","حكاية مالك في شهر واحد")}
-  <div class="card month-picker"><button class="month-nav" data-act="summaryPrev" aria-label="الشهر السابق">›</button>
-  <div><b>${monthLabel(month)}</b><small>${list.length} عملية${month===curMonth()?" · الشهر الحالي":""}</small></div>
-  <button class="month-nav" data-act="summaryNext" aria-label="الشهر التالي" ${month>=curMonth()?"disabled":""}>‹</button></div>
+    return `<small class="${good?"delta-good":"delta-bad"}">${d>0?"▲":"▼"} ${fmt(Math.abs(d))} ر.ع${pct!=null?" ("+fmt0(pct)+"٪)":""} عن الدورة الماضية</small>`};
+  $("#app").innerHTML=`<div class="screen">${topBar("ملخص الدورة","من يوم ٢٠ إلى يوم ١٩ من الشهر التالي")}
+  <div class="card month-picker"><button class="month-nav" data-act="summaryPrev" aria-label="الدورة السابقة">›</button>
+  <div><b>${monthLabel(month)}</b><small>${list.length} عملية${month===curMonth()?" · الدورة الحالية":""}</small></div>
+  <button class="month-nav" data-act="summaryNext" aria-label="الدورة التالية" ${month>=curMonth()?"disabled":""}>‹</button></div>
   ${list.length?`
-  <section class="hero summary-hero"><p class="hello">${tot.net>=0?"وفّرت هذا الشهر":"تجاوز مصروفك دخلك بـ"}</p>
+  <section class="hero summary-hero"><p class="hello">${tot.net>=0?"وفّرت في هذه الدورة":"تجاوز مصروفك دخلك بـ"}</p>
   <div class="balance">${fmt(Math.abs(tot.net))} <small>ر.ع</small></div>
-  <p class="sub">${tot.income>0?"نسبة الادخار "+fmt0(Math.max(0,tot.net/tot.income*100))+"٪ من الدخل":"لا دخل مسجل هذا الشهر"}</p>
+  <p class="sub">${tot.income>0?"نسبة الادخار "+fmt0(Math.max(0,tot.net/tot.income*100))+"٪ من الدخل":"لا دخل مسجل في هذه الدورة"}</p>
   <div class="hero-stats">
     <div class="hero-stat"><small>الدخل</small><b>${fmt(tot.income)}</b></div>
     <div class="hero-stat"><small>المصروف</small><b>${fmt(tot.expense)}</b></div>
@@ -832,7 +835,7 @@ function renderSummary(){
   <div class="card">${top.length?top.map(c=>{const s=catStyle(c.name),old=pctMap[c.name]||0,share=tot.expense?c.total/tot.expense*100:0;
     return `<div class="bar-row"><div class="bar-top">${tile(c.name,1)}<b>${esc(c.name)}</b><span>${fmt(c.total)} ر.ع · ${fmt0(share)}٪</span></div>
     <div class="bar"><i style="width:${c.total/max*100}%;background:${s.fg}"></i></div>
-    <small class="summary-delta">${hasPrev?(old?delta(c.total,old,false):"جديد هذا الشهر"):"لا بيانات للشهر السابق للمقارنة"}</small></div>`}).join(""):`<div class="empty">لا مصروفات هذا الشهر</div>`}</div>
+    <small class="summary-delta">${hasPrev?(old?delta(c.total,old,false):"جديد في هذه الدورة"):"لا بيانات للدورة السابقة للمقارنة"}</small></div>`}).join(""):`<div class="empty">لا مصروفات في هذه الدورة</div>`}</div>
   <div class="section-head"><h2>أكبر عمليات الصرف</h2></div>
   ${largest.length?largest.map(txRow).join(""):`<div class="card empty">لا عمليات صرف</div>`}
   ${bankCard(list,"حسب الحساب")}
@@ -851,9 +854,9 @@ function renderBudget(){
   const hot=budgetRows(curMonth()).filter(r=>r.pct>=80);
   $("#app").innerHTML=`<div class="screen">${topBar("الميزانيات","حدّد سقفك وراقب تقدمك")}
   ${hot.length?`<div class="card budget-alert-card"><b>⚠ تنبيه ميزانية</b><p style="line-height:1.9;font-weight:700;color:var(--muted);margin:6px 0 0">${hot.map(r=>"«"+esc(r.name)+"» بلغ "+fmt0(r.pct)+"٪ ("+fmt(r.spent)+" من "+fmt(r.limit)+" ر.ع"+(r.remaining>=0?"، المتبقي "+fmt(r.remaining):"، التجاوز "+fmt(-r.remaining))+")").join("<br>")}</p></div>`:""}
-  <div class="card"><div class="row-between" style="border:0;padding:0"><span><b>تنبيهات الميزانية</b><br><small style="color:var(--muted);font-weight:700">إشعار عند بلوغ ٨٠٪ و١٠٠٪ من حد أي تصنيف، مرة واحدة لكل حد في الشهر.</small></span>
+  <div class="card"><div class="row-between" style="border:0;padding:0"><span><b>تنبيهات الميزانية</b><br><small style="color:var(--muted);font-weight:700">إشعار عند بلوغ ٨٠٪ و١٠٠٪ من حد أي تصنيف، مرة واحدة لكل حد في الدورة (٢٠ إلى ١٩).</small></span>
   <button class="ghost" data-act="toggleBudgetAlerts" style="width:auto;flex:none;margin:0">${budgetAlertsOn()?"مفعّلة ✅":"موقوفة"}</button></div></div>
-  <div class="card"><label style="margin-top:0">ميزانية الشهر كاملة (ر.ع)</label>
+  <div class="card"><label style="margin-top:0">ميزانية الدورة كاملة (ر.ع) — من ٢٠ إلى ١٩</label>
   <div class="copy-row"><input id="monthBudgetInput" inputmode="decimal" value="${monthlyBudget||""}" placeholder="مثال: 650"><button data-act="saveMonthBudget">حفظ</button></div>
   ${monthlyBudget?`<div class="mini-bar" style="height:12px;margin-top:14px"><i style="width:${Math.min(100,tot.expense/monthlyBudget*100)}%;background:${tot.expense>monthlyBudget?"var(--coral)":"linear-gradient(90deg,var(--emerald),var(--gold))"}"></i></div>
   <p style="font-weight:700;color:var(--muted)">صرفت ${fmt(tot.expense)} من ${fmt(monthlyBudget)} ر.ع</p>`:""}</div>
@@ -1035,9 +1038,9 @@ function renderSettings(){
   <button class="ghost" data-act="paste">لصق رسالة بنك يدويًا</button>
   <div class="row-between" style="margin-top:14px"><span><b>التصنيف التلقائي</b><br><small style="color:var(--muted);font-weight:700">العملية الواضحة (راتب، كاش باك، رسوم، جهة معروفة أو صنّفتها من قبل، تحويل من شخص) تُسجَّل في مكانها الصحيح وتُعلَّم «صُنّفت تلقائيًا»؛ والمبهمة تبقى بانتظار مراجعتك. رسائل الإعلانات والصيانة والاكتتاب تُتجاهل كليًا.</small></span>
   <button class="ghost" data-act="toggleAuto" style="width:auto;flex:none">${autoClassifyOn()?"مفعّل ✅":"موقوف"}</button></div>
-  <div class="row-between" style="margin-top:14px"><span><b>تنبيهات الميزانية</b><br><small style="color:var(--muted);font-weight:700">إشعار عند بلوغ ٨٠٪ و١٠٠٪ من حد أي تصنيف أو ميزانية الشهر، مرة واحدة لكل حد في الشهر.</small></span>
+  <div class="row-between" style="margin-top:14px"><span><b>تنبيهات الميزانية</b><br><small style="color:var(--muted);font-weight:700">إشعار عند بلوغ ٨٠٪ و١٠٠٪ من حد أي تصنيف أو ميزانية الدورة، مرة واحدة لكل حد في الدورة.</small></span>
   <button class="ghost" data-act="toggleBudgetAlerts" style="width:auto;flex:none">${budgetAlertsOn()?"مفعّلة ✅":"موقوفة"}</button></div>
-  <div class="row-between" style="margin-top:14px"><span><b>إشعار ملخص نهاية الشهر</b><br><small style="color:var(--muted);font-weight:700">أول كل شهر يصلك إشعار أن ملخص الشهر الماضي جاهز في «ملخص الشهر».</small></span>
+  <div class="row-between" style="margin-top:14px"><span><b>إشعار ملخص نهاية الدورة</b><br><small style="color:var(--muted);font-weight:700">يوم ٢٠ من كل شهر يصلك إشعار أن ملخص الدورة المنتهية (٢٠ إلى ١٩) جاهز في «ملخص الدورة».</small></span>
   <button class="ghost" data-act="toggleSummaryPush" style="width:auto;flex:none">${summaryPushOn()?"مفعّل ✅":"موقوف"}</button></div></div>
   <div class="card"><div class="section-head" style="margin-top:0"><h2>إشعارات العمليات البنكية</h2></div>
   <p style="line-height:1.9;font-weight:600;color:var(--muted)">فعّلها ليصلك إشعار فوري على هاتفك عند وصول خصم أو إيداع جديد من بنوكك، دون فتح التطبيق. تعمل من أيقونة «مصروفي» المثبتة على الشاشة الرئيسية.</p>
@@ -1060,7 +1063,7 @@ function renderSettings(){
 }
 function renderConfirmEmail(email){
   $("#bottomNav").hidden=true;
-  $("#app").innerHTML=`<div class="auth"><div class="auth-hero"><img class="brand-mark" src="icon-symbol-512.png?v=20261230-1" alt="مصروفي"><h1>مصروفي</h1><p>تأكيد البريد الإلكتروني</p></div>
+  $("#app").innerHTML=`<div class="auth"><div class="auth-hero"><img class="brand-mark" src="icon-symbol-512.png?v=20270101-1" alt="مصروفي"><h1>مصروفي</h1><p>تأكيد البريد الإلكتروني</p></div>
   <div class="card">
   <div class="info" style="line-height:1.9;text-align:start">أرسلنا رابط التأكيد إلى بريدك <b dir="ltr">${esc(email)}</b>، افتحه ثم سجّل دخولك. إن لم تجد الرسالة ابحث في «البريد غير المرغوب».</div>
   <div id="confirmMsg"></div>
@@ -1081,7 +1084,7 @@ function renderConfirmEmail(email){
   };
 }
 function renderAuth(){
-  $("#app").innerHTML=`<div class="auth"><div class="auth-hero"><img class="brand-mark" src="icon-symbol-512.png?v=20261230-1" alt="مصروفي"><h1>مصروفي</h1><p>مصروفاتك مرتبة، ورسائل بنكك تُسجَّل عنك</p></div>
+  $("#app").innerHTML=`<div class="auth"><div class="auth-hero"><img class="brand-mark" src="icon-symbol-512.png?v=20270101-1" alt="مصروفي"><h1>مصروفي</h1><p>مصروفاتك مرتبة، ورسائل بنكك تُسجَّل عنك</p></div>
   <div class="card"><div class="seg"><button id="tabLogin" class="on-inc">تسجيل الدخول</button><button id="tabSignup">حساب جديد</button></div>
   <label id="authUserLabel">اسم المستخدم أو البريد الإلكتروني</label><input id="authUser" autocomplete="username" placeholder="اسمك أو بريدك">
   <div id="emailRow" hidden><label>البريد الإلكتروني</label><input id="authEmail" type="email" autocomplete="email" inputmode="email" dir="ltr" style="text-align:left" placeholder="name@example.com">
@@ -1225,7 +1228,7 @@ document.addEventListener("click",async e=>{
     else if(act==="summaryPrev"){summaryMonth=shiftMonth(summaryMonth||curMonth(),-1);renderSummary()}
     else if(act==="summaryNext"){const n=shiftMonth(summaryMonth||curMonth(),1);if(n<=curMonth()){summaryMonth=n;renderSummary()}}
     else if(act==="toggleBudgetAlerts"){localStorage.setItem("masroufi_budget_alerts",budgetAlertsOn()?"0":"1");await syncBankConfig();render();toast(budgetAlertsOn()?"فُعّلت تنبيهات الميزانية عند ٨٠٪ و١٠٠٪":"أُوقفت تنبيهات الميزانية");if(budgetAlertsOn())await evaluateBudgetAlerts()}
-    else if(act==="toggleSummaryPush"){localStorage.setItem("masroufi_summary_push",summaryPushOn()?"0":"1");await syncBankConfig();render();toast(summaryPushOn()?"فُعّل إشعار ملخص نهاية الشهر":"أُوقف إشعار ملخص نهاية الشهر")}
+    else if(act==="toggleSummaryPush"){localStorage.setItem("masroufi_summary_push",summaryPushOn()?"0":"1");await syncBankConfig();render();toast(summaryPushOn()?"فُعّل إشعار ملخص نهاية الدورة":"أُوقف إشعار ملخص نهاية الدورة")}
     else if(act==="toggleAuto"){localStorage.setItem("masroufi_auto_classify",autoClassifyOn()?"0":"1");await syncBankConfig();render();toast(autoClassifyOn()?"فُعّل التصنيف التلقائي":"أُوقف التصنيف التلقائي، كل عملية ستنتظر مراجعتك")}
     else if(act==="paste")openPaste();
     else if(act==="parsePaste"){
@@ -1307,7 +1310,7 @@ document.addEventListener("click",async e=>{
     else if(act==="saveMonthBudget"){
       const v=parseFloat($("#monthBudgetInput").value)||0;
       await sb("/rest/v1/app_settings?on_conflict=user_id",{method:"POST",headers:{Prefer:"resolution=merge-duplicates"},body:JSON.stringify({user_id:userId,monthly_budget:v,period_start:periodStart})});
-      monthlyBudget=v;render();toast("حُفظت ميزانية الشهر");await evaluateBudgetAlerts();await syncBankConfig();
+      monthlyBudget=v;render();toast("حُفظت ميزانية الدورة");await evaluateBudgetAlerts();await syncBankConfig();
     }
     else if(act==="saveLimits"){
       for(const inp of document.querySelectorAll("[data-limit]")){

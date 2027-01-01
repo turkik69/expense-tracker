@@ -102,6 +102,8 @@ function summarize(raw,sender){
   else if(dd=t.match(/(\d{1,2})[-\/](\d{1,2})[-\/](\d{4})/))date=dd[3]+"-"+String(dd[2]).padStart(2,"0")+"-"+String(dd[1]).padStart(2,"0");
   else if(dd=t.match(/(\d{1,2})[-\/](\d{1,2})[-\/](\d{2})\b/))date="20"+dd[3]+"-"+String(dd[2]).padStart(2,"0")+"-"+String(dd[1]).padStart(2,"0");
   if(!date){const now=new Date(Date.now()+4*3600*1000);date=now.toISOString().slice(0,10)}
+  // الدورة المالية ٢٠→١٩: مفتاح الدورة شهر بدايتها، فيطابق budgetMonth في التطبيق
+  {const[y,mo,d]=date.split("-").map(Number);let cy=y,cm=mo;if(d<20){cm--;if(cm===0){cm=12;cy--}}month=cy+"-"+String(cm).padStart(2,"0")}
   return {income,amount,name:transfer?TRANSFER_CAT:name,typeKnown,month,date,bank:detectBank(String(sender||""))||detectBank(raw),transfer};
 }
 
@@ -183,7 +185,7 @@ function classifyBank(sum,text,cfg){
   }
   return review("جهة غير معروفة");
 }
-/* ---------- تنبيهات الميزانية عند الوصول (٨٠٪ و١٠٠٪، مرة لكل حد في الشهر) ---------- */
+/* ---------- تنبيهات الميزانية عند الوصول (٨٠٪ و١٠٠٪، مرة لكل حد في الدورة ٢٠→١٩) ---------- */
 const fmtOMR=n=>Number(n||0).toLocaleString("ar-OM",{minimumFractionDigits:3,maximumFractionDigits:3});
 function budgetAlertPayload(a){
   return{title:a.thr>=100?"مصروفي: تجاوزت حد «"+a.name+"»":"مصروفي: اقتربت من حد «"+a.name+"»",
@@ -201,7 +203,7 @@ function applyBudgetArrival(cfg,sum,decision){
   const rows=[];
   const lim=(cfg.budgets||[]).find(b=>b.name===decision.category);
   if(lim&&+lim.limit>0)rows.push({name:decision.category,spent:cfg.spent[decision.category],limit:+lim.limit});
-  if(+cfg.monthlyBudget>0)rows.push({name:"ميزانية الشهر كاملة",spent:cfg.totalSpent,limit:+cfg.monthlyBudget});
+  if(+cfg.monthlyBudget>0)rows.push({name:"ميزانية الدورة كاملة",spent:cfg.totalSpent,limit:+cfg.monthlyBudget});
   for(const r of rows){
     const pct=r.spent/r.limit*100;
     const crossed=[80,100].filter(thr=>pct>=thr&&!cfg.alerted.includes(sum.month+"|"+r.name+"|"+thr));
@@ -315,11 +317,12 @@ async function notifyAll(env,id,payloadObj){
 const MONTH_NAMES=["يناير","فبراير","مارس","أبريل","مايو","يونيو","يوليو","أغسطس","سبتمبر","أكتوبر","نوفمبر","ديسمبر"];
 export default{
 async scheduled(event,env,ctx){
-  // أول كل شهر ٠٩:٠٠ بتوقيت مسقط (المشغّل 0 5 1 * * UTC): ملخص الشهر الماضي جاهز
+  // يوم ٢٠ من كل شهر ٠٩:٠٠ بتوقيت مسقط (المشغّل 0 5 20 * * UTC): ملخص الدورة المنتهية (٢٠→١٩) جاهز
   const now=new Date(Date.now()+4*3600*1000);
-  const prev=new Date(Date.UTC(now.getUTCFullYear(),now.getUTCMonth()-1,1));
+  if(now.getUTCDate()!==20)return;
+  const prev=new Date(Date.UTC(now.getUTCFullYear(),now.getUTCMonth()-1,20));
   const pk=prev.getUTCFullYear()+"-"+String(prev.getUTCMonth()+1).padStart(2,"0");
-  const label=MONTH_NAMES[prev.getUTCMonth()]+" "+prev.getUTCFullYear();
+  const label="دورة ٢٠ "+MONTH_NAMES[prev.getUTCMonth()]+" – ١٩ "+MONTH_NAMES[now.getUTCMonth()]+" "+now.getUTCFullYear();
   const ids=new Set();let cursor;
   do{
     const page=await env.INBOX.list({prefix:"sub:",cursor});
@@ -339,7 +342,7 @@ async scheduled(event,env,ctx){
       const sentKey="summarySent:"+id+":"+pk;
       if(await env.INBOX.get(sentKey))continue;
       await env.INBOX.put(sentKey,"1",{expirationTtl:60*60*24*70});
-      await notifyAll(env,id,{title:"مصروفي: ملخص شهرك جاهز",
+      await notifyAll(env,id,{title:"مصروفي: ملخص دورتك جاهز",
         body:"ملخص "+label+" بانتظارك: دخلك ومصروفك وأعلى تصنيفاتك مقارنة بما قبله.",
         url:"./?summary=1",tag:"masroufi-summary-"+pk});
     }
@@ -348,7 +351,7 @@ async scheduled(event,env,ctx){
 async fetch(req,env,ctx){
   const url=new URL(req.url);
   if(req.method==="OPTIONS")return new Response(null,{headers:corsHeaders(req)});
-  if(url.pathname==="/health")return json(req,{ok:true,service:"masroufi-bank",push:true,autoClassify:true,noiseFilter:true,budgetAlerts:true,monthlySummary:true,connectionStatus:true,bankLogos:true,allOmanBanks:true,commercialBanksOnly:true,favoriteBanks:true,atmWithdrawal:true,cardPurchase:true,linkRotation:true,debitedTransfer:true,inboxV2:true,keyNormalized:true,partialBankMatch:true,bankNameRule:true,existingAutomationCompat:true,emailBackup:true,canonicalDedupe:true,graceDiagnostics:true});
+  if(url.pathname==="/health")return json(req,{ok:true,service:"masroufi-bank",push:true,autoClassify:true,noiseFilter:true,budgetAlerts:true,monthlySummary:true,connectionStatus:true,bankLogos:true,allOmanBanks:true,commercialBanksOnly:true,favoriteBanks:true,atmWithdrawal:true,cardPurchase:true,linkRotation:true,debitedTransfer:true,inboxV2:true,keyNormalized:true,partialBankMatch:true,bankNameRule:true,existingAutomationCompat:true,emailBackup:true,canonicalDedupe:true,graceDiagnostics:true,cycle20:true});
   /* توافق مع الأتمتات الحالية كما هي: لو التصق رابطان في حقل الرابط أو زادت
      مسافة/علامة بعد المفتاح، نستخرج أول مفتاح سداسي عشري كامل بدل فتح صندوق
      يتيم بصمت. مفاتيح التطبيق ٤٨ حرفًا؛ رابطان ملتصقان بلا فاصل = ٩٦. */
